@@ -60,6 +60,9 @@ model Motorcycle {
   branchId       String
   branch         Branch       @relation(fields: [branchId], references: [id])
   plate          String?      @unique
+  plateCity      String?      // COR-10: município de emplacamento
+  plateState     String?      // COR-10: UF de emplacamento
+  missingDocuments String?    // COR-10: JSON com códigos de documentos faltantes (ex.: ["CRLV","CHAVE_RESERVA"])
   brand          String
   model          String
   version        String?

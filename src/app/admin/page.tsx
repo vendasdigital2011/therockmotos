@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { splitAddress } from '@/lib/person-rules';
+import { VEHICLE_DOCUMENTS, missingDocumentsList } from '@/lib/motorcycle-rules';
 import {
   LayoutDashboard,
   Bike,
@@ -130,6 +131,9 @@ interface Motorcycle {
   condition?: string;
   status: string;
   isPublic?: boolean;
+  plateCity?: string | null;
+  plateState?: string | null;
+  missingDocuments?: string | null;
   publicPrice: number;
   fipeCode?: string;
   fipeValue?: number;
@@ -349,6 +353,13 @@ export default function AdminPage() {
   // Filtros de Estoque
   const [searchEstoque, setSearchEstoque] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  // COR-10: filtro e edição de documentos faltantes / emplacamento.
+  const [docsFilter, setDocsFilter] = useState<'ALL' | 'FALTANDO' | 'COMPLETO'>('ALL');
+  const [newPlateCity, setNewPlateCity] = useState('');
+  const [newPlateState, setNewPlateState] = useState('');
+  const [newMissingDocs, setNewMissingDocs] = useState<string[]>([]);
+  const [docsEdit, setDocsEdit] = useState<string[] | null>(null);
+  const [savingDocs, setSavingDocs] = useState(false);
   const [ownershipFilter, setOwnershipFilter] = useState('ALL');
   const [giroFilter, setGiroFilter] = useState('ALL');
 
@@ -672,6 +683,12 @@ export default function AdminPage() {
     loadAuditLogs();
     loadSystemAlerts();
   }, []);
+
+  // Ao trocar de moto, fecha editores abertos da moto anterior (preço e documentos).
+  useEffect(() => {
+    setDocsEdit(null);
+    setPriceEditOpen(false);
+  }, [selectedMoto?.id]);
 
   // COR-01: revalida a sessão quando a página volta do cache do navegador
   // (botão Voltar), quando a aba volta a ficar visível ou recebe foco. Sessão
@@ -1152,6 +1169,9 @@ export default function AdminPage() {
     setNewAcqCost(0);
     setNewSupplierId('');
     setNewFeatures([]);
+    setNewPlateCity('');
+    setNewPlateState('');
+    setNewMissingDocs([]);
     setShowModalMoto(true);
   };
 
@@ -1197,6 +1217,9 @@ export default function AdminPage() {
           acquisitionCost: canViewCosts ? newAcqCost : undefined,
           supplierId: canViewCosts ? newSupplierId || null : null,
           features: newFeatures,
+          plateCity: newPlateCity || undefined,
+          plateState: newPlateState || undefined,
+          missingDocuments: newMissingDocs,
           status: 'DISPONIVEL',
         }),
       });
@@ -1959,7 +1982,8 @@ export default function AdminPage() {
     const matchesSearch =
       m.model.toLowerCase().includes(term) ||
       m.brand.toLowerCase().includes(term) ||
-      m.plate.toLowerCase().includes(term);
+      (m.plate || '').toLowerCase().includes(term) ||
+      (m.plateCity || '').toLowerCase().includes(term);
 
     const matchesStatus = statusFilter === 'ALL' || m.status === statusFilter;
     const matchesOwnership = ownershipFilter === 'ALL' || m.ownership === ownershipFilter;
@@ -1970,7 +1994,10 @@ export default function AdminPage() {
     if (giroFilter === 'ATENCAO') matchesGiro = days >= 30 && days <= 45;
     if (giroFilter === 'RAPIDO') matchesGiro = days < 30;
 
-    return matchesSearch && matchesStatus && matchesOwnership && matchesGiro;
+    const docsMissing = missingDocumentsList(m.missingDocuments).length;
+    const matchesDocs = docsFilter === 'ALL' || (docsFilter === 'FALTANDO' ? docsMissing > 0 : docsMissing === 0);
+
+    return matchesSearch && matchesStatus && matchesOwnership && matchesGiro && matchesDocs;
   });
 
   // Filtros de Pessoas
@@ -3088,6 +3115,16 @@ export default function AdminPage() {
                   </select>
 
                   <select
+                    value={docsFilter}
+                    onChange={(e) => setDocsFilter(e.target.value as 'ALL' | 'FALTANDO' | 'COMPLETO')}
+                    className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 outline-none cursor-pointer"
+                  >
+                    <option value="ALL">Toda documentação</option>
+                    <option value="FALTANDO">Com documentos faltando</option>
+                    <option value="COMPLETO">Documentação completa</option>
+                  </select>
+
+                  <select
                     value={ownershipFilter}
                     onChange={(e) => setOwnershipFilter(e.target.value)}
                     className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 outline-none cursor-pointer"
@@ -3164,6 +3201,15 @@ export default function AdminPage() {
                                     return (
                                       <div className="flex flex-wrap items-center gap-1 mt-1 text-[9px] font-semibold">
                                         {mm.location && <span className="text-slate-500">📍 {mm.location}</span>}
+                                        {m.plateCity && <span className="text-slate-500">🏛 {m.plateCity}{m.plateState ? `/${m.plateState}` : ''}</span>}
+                                        {missingDocumentsList(m.missingDocuments).length > 0 && (
+                                          <span
+                                            className="text-amber-800 bg-amber-50 border border-amber-200 px-1 rounded"
+                                            title={missingDocumentsList(m.missingDocuments).map((c) => VEHICLE_DOCUMENTS[c] || c).join(', ')}
+                                          >
+                                            Faltam {missingDocumentsList(m.missingDocuments).length} doc.
+                                          </span>
+                                        )}
                                         <span className={photos ? 'text-slate-500' : 'text-amber-700'}>📷 {photos} foto{photos === 1 ? '' : 's'}</span>
                                         {canViewCosts && debts.length > 0 && (
                                           <span className="text-rose-700 bg-rose-50 border border-rose-200 px-1 rounded">
@@ -3602,6 +3648,81 @@ export default function AdminPage() {
                         <div className="flex justify-between items-center py-2 border-b border-slate-100">
                           <span className="text-slate-500">Localização Física:</span>
                           <span className="font-bold text-purple-700">{selectedMoto.location || 'Não informada'}</span>
+                        </div>
+                        <div className="flex justify-between items-center py-2 border-b border-slate-100">
+                          <span className="text-slate-500">Emplacamento:</span>
+                          <span className="font-bold text-slate-800">
+                            {selectedMoto.plateCity ? `${selectedMoto.plateCity}${selectedMoto.plateState ? `/${selectedMoto.plateState}` : ''}` : 'Não informado'}
+                          </span>
+                        </div>
+                        <div className="py-2 border-b border-slate-100">
+                          <div className="flex justify-between items-center">
+                            <span className="text-slate-500">Documentos faltantes:</span>
+                            {['ADMIN', 'GERENTE', 'ESTOQUE'].includes(currentUser?.role || '') && docsEdit === null && (
+                              <button
+                                onClick={() => setDocsEdit(missingDocumentsList(selectedMoto.missingDocuments))}
+                                className="text-[10px] font-bold text-purple-700 hover:underline cursor-pointer"
+                              >
+                                Editar
+                              </button>
+                            )}
+                          </div>
+                          {docsEdit === null ? (
+                            <div className="mt-1 text-[11px] font-semibold text-slate-800">
+                              {missingDocumentsList(selectedMoto.missingDocuments).length
+                                ? missingDocumentsList(selectedMoto.missingDocuments).map((c) => VEHICLE_DOCUMENTS[c] || c).join(', ')
+                                : 'Nenhum'}
+                            </div>
+                          ) : (
+                            <div className="mt-2 space-y-1">
+                              {Object.entries(VEHICLE_DOCUMENTS).map(([code, label]) => (
+                                <label key={code} className="flex items-center gap-1.5 text-[11px] text-slate-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={docsEdit.includes(code)}
+                                    onChange={(e) =>
+                                      setDocsEdit((prev) => (prev ? (e.target.checked ? [...prev, code] : prev.filter((c) => c !== code)) : prev))
+                                    }
+                                  />
+                                  {label}
+                                </label>
+                              ))}
+                              <div className="flex gap-1.5 pt-1">
+                                <button
+                                  disabled={savingDocs}
+                                  onClick={async () => {
+                                    setSavingDocs(true);
+                                    try {
+                                      const res = await fetch(`/api/motorcycles/${selectedMoto.id}`, {
+                                        method: 'PATCH',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ missingDocuments: docsEdit }),
+                                      });
+                                      if (res.ok) {
+                                        showToast('Documentos faltantes atualizados.');
+                                        setDocsEdit(null);
+                                        loadData();
+                                      } else {
+                                        const err = await res.json().catch(() => ({}));
+                                        alert(err.error || 'Não foi possível salvar.');
+                                      }
+                                    } finally {
+                                      setSavingDocs(false);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 bg-purple-700 hover:bg-purple-800 disabled:opacity-50 text-white text-[10px] font-bold rounded-lg cursor-pointer"
+                                >
+                                  {savingDocs ? 'Salvando...' : 'Salvar'}
+                                </button>
+                                <button
+                                  onClick={() => setDocsEdit(null)}
+                                  className="px-2.5 py-1 bg-white border border-slate-200 text-slate-700 text-[10px] font-bold rounded-lg cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                         <div className="flex justify-between items-center py-2">
                           <span className="text-slate-500">Situação Cadastral:</span>
@@ -6732,6 +6853,47 @@ export default function AdminPage() {
                     <option value="CONSIGNADA">Consignação de Cliente</option>
                     <option value="TERCEIRO">Repasse / Terceiro</option>
                   </select>
+                </div>
+              </div>
+
+              {/* COR-10: emplacamento e documentos faltantes */}
+              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                <span className="text-xs font-bold text-purple-700 block">Emplacamento e documentos</span>
+                <div className="grid grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    placeholder="Município de emplacamento"
+                    value={newPlateCity}
+                    onChange={(e) => setNewPlateCity(e.target.value)}
+                    className="col-span-2 w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                  />
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    maxLength={2}
+                    placeholder="UF"
+                    value={newPlateState}
+                    onChange={(e) => setNewPlateState(e.target.value.toUpperCase())}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono uppercase bg-white"
+                  />
+                </div>
+                <div>
+                  <span className="text-[11px] font-bold text-slate-600 block mb-1">Documentos faltantes</span>
+                  <div className="grid grid-cols-2 gap-1">
+                    {Object.entries(VEHICLE_DOCUMENTS).map(([code, label]) => (
+                      <label key={code} className="flex items-center gap-1.5 text-[11px] text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={newMissingDocs.includes(code)}
+                          onChange={(e) =>
+                            setNewMissingDocs((prev) => (e.target.checked ? [...prev, code] : prev.filter((c) => c !== code)))
+                          }
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
                 </div>
               </div>
 

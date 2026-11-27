@@ -157,6 +157,25 @@ async function login(role) {
   const docsA = JSON.stringify((await req('GET', `/api/documents?saleId=${sid}`, { cookie: A })).data || {});
   check("Documentos (admin): contrato com chassi completo", docsA.includes(CHASSI));
 
+  // ---------- COR-10: emplacamento e documentos faltantes ----------
+  const m10base = { brand: 'Honda', model: `${TAG} cor10`, yearMfg: 2021, yearModel: 2021, color: 'Cinza', publicPrice: 12000 };
+  const badUf10 = await req('POST', '/api/motorcycles', { cookie: A, body: { ...m10base, plateState: 'XX' } });
+  check('COR-10 UF de emplacamento inválida -> 400', badUf10.res.status === 400, badUf10.res.status);
+  const badDoc10 = await req('POST', '/api/motorcycles', { cookie: A, body: { ...m10base, missingDocuments: ['RG'] } });
+  check('COR-10 documento desconhecido -> 400', badDoc10.res.status === 400, badDoc10.res.status);
+  const m10 = await req('POST', '/api/motorcycles', { cookie: V, body: { ...m10base, plateCity: 'São José', plateState: 'sc', missingDocuments: ['crlv', 'CHAVE_RESERVA'] } });
+  check('COR-10 cadastro com município/UF e documentos faltantes',
+    m10.res.status === 201 && m10.data?.plateCity === 'São José' && m10.data?.plateState === 'SC' && m10.data?.missingDocuments === '["CHAVE_RESERVA","CRLV"]',
+    `${m10.res.status} ${JSON.stringify({ c: m10.data?.plateCity, u: m10.data?.plateState, d: m10.data?.missingDocuments })}`);
+  const v10 = await req('PATCH', `/api/motorcycles/${m10.data?.id}`, { cookie: V, body: { missingDocuments: [] } });
+  check('COR-10 vendedor não edita documentos -> 403', v10.res.status === 403, v10.res.status);
+  const a10 = await req('PATCH', `/api/motorcycles/${m10.data?.id}`, { cookie: A, body: { missingDocuments: ['CRLV'], plateCity: 'Palhoça' } });
+  check('COR-10 admin atualiza documentos e município',
+    a10.res.status === 200 && a10.data?.missingDocuments === '["CRLV"]' && a10.data?.plateCity === 'Palhoça' && a10.data?.plateState === 'SC',
+    `${a10.res.status} ${a10.data?.missingDocuments} ${a10.data?.plateCity}/${a10.data?.plateState}`);
+  const pub10 = JSON.stringify((await req('GET', '/api/motorcycles?public=true')).data || []);
+  check('COR-10 vitrine não expõe documentos faltantes', !pub10.includes('missingDocuments'));
+
   console.log(`\n${pass} passed, ${fail} failed  (tag ${TAG})`);
   if (fail) process.exitCode = 1;
 })().catch((e) => { console.error('ERRO', e.message); process.exitCode = 1; });

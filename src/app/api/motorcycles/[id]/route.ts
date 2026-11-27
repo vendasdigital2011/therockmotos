@@ -5,7 +5,7 @@ import { logAudit, extractClientIp } from '@/lib/audit';
 import { logError } from '@/lib/logger';
 import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
-import { REVIEW_STATUS, isManager, parsePublicPrice, redactMotoForRole } from '@/lib/motorcycle-rules';
+import { REVIEW_STATUS, isManager, parsePublicPrice, redactMotoForRole, parseMissingDocuments, parsePlateLocation, missingDocumentsList, VEHICLE_DOCUMENTS } from '@/lib/motorcycle-rules';
 
 async function GET_handler(
   request: Request,
@@ -130,6 +130,34 @@ async function PATCH_handler(
       }
     }
 
+    // COR-10: município/UF de emplacamento e documentos faltantes.
+    let plateData: { plateCity?: string | null; plateState?: string | null } = {};
+    if ('plateCity' in (body ?? {}) || 'plateState' in (body ?? {})) {
+      const loc = parsePlateLocation(
+        'plateCity' in body ? body.plateCity : currentMoto.plateCity,
+        'plateState' in body ? body.plateState : currentMoto.plateState
+      );
+      if (!loc.ok) return NextResponse.json({ error: loc.error }, { status: 400 });
+      plateData = { plateCity: loc.city, plateState: loc.state };
+    }
+    let docsJson: string | null | undefined;
+    if ('missingDocuments' in (body ?? {})) {
+      const docs = parseMissingDocuments(body.missingDocuments);
+      if (!docs.ok) return NextResponse.json({ error: docs.error }, { status: 400 });
+      docsJson = docs.json;
+      if ((docsJson ?? null) !== (currentMoto.missingDocuments ?? null)) {
+        const label = (j: string | null) => missingDocumentsList(j).map((c) => VEHICLE_DOCUMENTS[c] || c).join(', ') || 'nenhum';
+        await logAudit({
+          userId: auth.id,
+          action: 'MOTO_DOCUMENTOS',
+          entity: 'Motorcycle',
+          entityId: id,
+          details: `Documentos faltantes da moto ${currentMoto.brand} ${currentMoto.model} (${currentMoto.plate ?? 'sem placa'}): ${label(currentMoto.missingDocuments)} → ${label(docsJson ?? null)} por ${userName}.`,
+          ipAddress: extractClientIp(request),
+        });
+      }
+    }
+
     // Se o status mudou, registrar no histórico imutável (PRD 03)
     if (status && status !== currentMoto.status) {
       await prisma.motorcycleStatusHistory.create({
@@ -201,6 +229,8 @@ async function PATCH_handler(
         fipeRefMonth: fipeRefMonth !== undefined ? fipeRefMonth : undefined,
         features: features ? (typeof features === 'string' ? features : JSON.stringify(features)) : undefined,
         isPublic: typeof isPublic === 'boolean' ? isPublic : undefined,
+        ...plateData,
+        missingDocuments: docsJson,
       },
       include: {
         costs: true,

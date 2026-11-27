@@ -24,6 +24,60 @@ export function parsePublicPrice(value: unknown): { ok: true; price: number } | 
   return { ok: true, price: Math.round(price * 100) / 100 };
 }
 
+// COR-10: documentos que podem faltar na moto (lista fechada, para filtro e relatório).
+export const VEHICLE_DOCUMENTS: Record<string, string> = {
+  CRLV: 'CRLV',
+  ATPV: 'ATPV-e / recibo de transferência',
+  LAUDO_VISTORIA: 'Laudo de vistoria',
+  CHAVE_RESERVA: 'Chave reserva',
+  MANUAL: 'Manual do proprietário',
+  NOTA_FISCAL: 'Nota fiscal de compra',
+  QUITACAO: 'Comprovante de quitação',
+  PROCURACAO: 'Procuração',
+};
+
+/** Recebe lista de códigos (ou JSON) e devolve JSON normalizado, null se vazia, ou erro. */
+export function parseMissingDocuments(value: unknown): { ok: true; json: string | null } | { ok: false; error: string } {
+  if (value === undefined || value === null || value === '') return { ok: true, json: null };
+  let list: unknown = value;
+  if (typeof value === 'string') {
+    try { list = JSON.parse(value); } catch { return { ok: false, error: 'Lista de documentos inválida.' }; }
+  }
+  if (!Array.isArray(list)) return { ok: false, error: 'Lista de documentos inválida.' };
+  const codes = [...new Set(list.map((c) => String(c).trim().toUpperCase()))];
+  const unknown = codes.filter((c) => !(c in VEHICLE_DOCUMENTS));
+  if (unknown.length) return { ok: false, error: `Documento desconhecido: ${unknown.join(', ')}.` };
+  return { ok: true, json: codes.length ? JSON.stringify(codes.sort()) : null };
+}
+
+export function missingDocumentsList(json: string | null | undefined): string[] {
+  if (!json) return [];
+  try {
+    const v = JSON.parse(json);
+    return Array.isArray(v) ? v.filter((c) => typeof c === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+// UFs do Brasil (mesma lista de person-rules; duplicada para manter este arquivo sem imports).
+const UFS = new Set([
+  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA',
+  'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
+]);
+
+/** Município e UF de emplacamento: texto livre curto e UF válida. */
+export function parsePlateLocation(city: unknown, state: unknown):
+  { ok: true; city: string | null; state: string | null } | { ok: false; error: string } {
+  const c = typeof city === 'string' && city.trim() ? city.trim().slice(0, 80) : null;
+  let uf: string | null = null;
+  if (typeof state === 'string' && state.trim()) {
+    uf = state.trim().toUpperCase();
+    if (!UFS.has(uf)) return { ok: false, error: 'UF de emplacamento inválida.' };
+  }
+  return { ok: true, city: c, state: uf };
+}
+
 /** Mantém só os 4 últimos caracteres (chassi). */
 export function maskTail(value: string | null | undefined, keep = 4): string | null {
   if (!value) return null;

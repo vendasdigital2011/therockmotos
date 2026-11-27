@@ -1,7 +1,35 @@
 // Regras de moto (PRD 19 COR-02/COR-03). Rodar: node --test scripts/tests/motorcycle-rules.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePublicPrice, maskTail, redactMotoForRole, isManager, MAX_PUBLIC_PRICE } from '../../src/lib/motorcycle-rules.ts';
+import {
+  parsePublicPrice, maskTail, redactMotoForRole, isManager, MAX_PUBLIC_PRICE,
+  parseMissingDocuments, missingDocumentsList, parsePlateLocation,
+} from '../../src/lib/motorcycle-rules.ts';
+
+test('COR-10 documentos faltantes: normaliza, remove repetidos e ordena', () => {
+  assert.deepEqual(parseMissingDocuments(['crlv', 'CHAVE_RESERVA', 'CRLV']), { ok: true, json: '["CHAVE_RESERVA","CRLV"]' });
+  assert.deepEqual(parseMissingDocuments('["MANUAL"]'), { ok: true, json: '["MANUAL"]' });
+  assert.deepEqual(parseMissingDocuments([]), { ok: true, json: null });
+  assert.deepEqual(parseMissingDocuments(undefined), { ok: true, json: null });
+});
+
+test('COR-10 documento desconhecido ou formato inválido é recusado', () => {
+  assert.equal(parseMissingDocuments(['RG']).ok, false);
+  assert.equal(parseMissingDocuments('não é json').ok, false);
+  assert.equal(parseMissingDocuments({ a: 1 }).ok, false);
+});
+
+test('COR-10 leitura tolerante da lista salva', () => {
+  assert.deepEqual(missingDocumentsList('["CRLV"]'), ['CRLV']);
+  assert.deepEqual(missingDocumentsList('quebrado'), []);
+  assert.deepEqual(missingDocumentsList(null), []);
+});
+
+test('COR-10 município/UF de emplacamento', () => {
+  assert.deepEqual(parsePlateLocation(' Florianópolis ', 'sc'), { ok: true, city: 'Florianópolis', state: 'SC' });
+  assert.deepEqual(parsePlateLocation('', ''), { ok: true, city: null, state: null });
+  assert.equal(parsePlateLocation('X', 'XX').ok, false);
+});
 
 test('preço válido é aceito e arredondado em centavos', () => {
   assert.deepEqual(parsePublicPrice(15500), { ok: true, price: 15500 });

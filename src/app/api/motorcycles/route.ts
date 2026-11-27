@@ -6,7 +6,7 @@ import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
 import { logAudit, extractClientIp } from '@/lib/audit';
 
-import { REVIEW_STATUS, parsePublicPrice, redactMotoForRole } from '@/lib/motorcycle-rules';
+import { REVIEW_STATUS, parsePublicPrice, redactMotoForRole, parseMissingDocuments, parsePlateLocation } from '@/lib/motorcycle-rules';
 
 // COR-02: perfis que podem cadastrar moto. VENDEDOR faz pré-cadastro, que fica
 // AGUARDANDO_REVISAO até ADMIN/GERENTE aprovar (fora da vitrine nesse meio tempo).
@@ -147,6 +147,12 @@ async function POST_handler(request: Request) {
     }
     const price = parsedPrice.price;
 
+    // COR-10: município/UF de emplacamento e documentos faltantes.
+    const plateLoc = parsePlateLocation(body?.plateCity, body?.plateState);
+    if (!plateLoc.ok) return NextResponse.json({ error: plateLoc.error }, { status: 400 });
+    const docs = parseMissingDocuments(body?.missingDocuments);
+    if (!docs.ok) return NextResponse.json({ error: docs.error }, { status: 400 });
+
     const isSeller = auth.role === 'VENDEDOR';
     // Vendedor sempre cria pré-cadastro. Demais perfis escolhem entre status de entrada válidos.
     const status = isSeller
@@ -172,6 +178,9 @@ async function POST_handler(request: Request) {
         // Nova moto nasce fora da vitrine. Só ADMIN e GERENTE podem publicar já no cadastro.
         isPublic: ['ADMIN', 'GERENTE'].includes(auth.role) && wantPublic === true,
         plate: cleanPlate,
+        plateCity: plateLoc.city,
+        plateState: plateLoc.state,
+        missingDocuments: docs.json,
         brand,
         model,
         version,
