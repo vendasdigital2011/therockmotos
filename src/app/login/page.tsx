@@ -1,12 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Bike, Lock, Mail, ArrowRight } from 'lucide-react';
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -27,7 +25,9 @@ export default function LoginPage() {
       const data = await res.json();
 
       if (res.ok) {
-        router.push('/admin');
+        // Navegação completa (não a do roteador do cliente): o painel é pedido de novo
+        // ao servidor já com o cookie novo, sem reaproveitar um redirecionamento antigo.
+        window.location.assign('/admin');
       } else {
         setError(data.error || 'Credenciais inválidas');
       }

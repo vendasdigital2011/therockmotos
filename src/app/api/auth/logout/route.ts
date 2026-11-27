@@ -1,15 +1,14 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
-import { SESSION_COOKIE, verifySessionToken } from '@/lib/session';
+import { sessionClearCookieHeader, staleSessionCookieClearers, validSessionsFromCookieHeader } from '@/lib/session';
 import { withRequest } from '@/lib/request-context';
 import { logAudit, extractClientIp } from '@/lib/audit';
 
 // Logout revoga a sessão no servidor: incrementa sessionVersion, o que invalida
 // todos os cookies antigos desse usuário, inclusive cópias feitas antes.
 async function POST_handler(request: Request) {
-  const cookieStore = await cookies();
-  const payload = verifySessionToken(cookieStore.get(SESSION_COOKIE)?.value);
+  // Revoga a sessão do usuário de qualquer cookie válido enviado (pode haver mais de um).
+  const payload = validSessionsFromCookieHeader(request.headers.get('cookie'))[0];
   if (payload) {
     const revoked = await prisma.user
       .update({ where: { id: payload.uid }, data: { sessionVersion: { increment: 1 } }, select: { id: true, name: true } })
@@ -25,8 +24,10 @@ async function POST_handler(request: Request) {
       });
     }
   }
-  cookieStore.delete(SESSION_COOKIE);
-  return NextResponse.json({ success: true });
+  const res = NextResponse.json({ success: true });
+  for (const c of staleSessionCookieClearers()) res.headers.append('Set-Cookie', c);
+  res.headers.append('Set-Cookie', sessionClearCookieHeader());
+  return res;
 }
 
 export const POST = withRequest(POST_handler);

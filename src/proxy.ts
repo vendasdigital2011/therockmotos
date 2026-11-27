@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { SESSION_COOKIE, verifySessionToken } from './lib/session';
+import { SESSION_COOKIE, sessionTokensFromCookieHeader, staleSessionCookieClearers, validSessionsFromCookieHeader } from './lib/session';
 import { REQUEST_ID_HEADER, resolveRequestId } from './lib/request-context';
 
 // First line of defense: pages under /admin need a validly signed session
@@ -31,14 +31,20 @@ export function proxy(request: NextRequest) {
     return noStore(response);
   }
 
-  const token = request.cookies.get(SESSION_COOKIE)?.value;
-  if (verifySessionToken(token)) {
+  // Aceita se QUALQUER cookie de sessão enviado for válido: o navegador pode
+  // mandar um antigo junto com o novo, e ler só o primeiro gerava loop de login.
+  const cookieHeader = request.headers.get('cookie');
+  if (validSessionsFromCookieHeader(cookieHeader).length > 0) {
     return noStore(NextResponse.next());
   }
 
   const loginUrl = new URL('/login', request.url);
   const response = NextResponse.redirect(loginUrl);
-  if (token) response.cookies.delete(SESSION_COOKIE);
+  // Só limpa quando nenhum cookie é válido (nunca apaga um cookie bom).
+  if (sessionTokensFromCookieHeader(cookieHeader).length > 0) {
+    response.cookies.delete(SESSION_COOKIE);
+    for (const c of staleSessionCookieClearers()) response.headers.append('Set-Cookie', c);
+  }
   return noStore(response);
 }
 

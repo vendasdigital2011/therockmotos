@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { cookies } from 'next/headers';
 import { verifyPassword, verifyDummy } from '@/lib/password';
-import { createSessionToken, sessionCookieOptions, SESSION_COOKIE } from '@/lib/session';
+import { createSessionToken, sessionSetCookieHeader, staleSessionCookieClearers } from '@/lib/session';
 import { logAudit, extractClientIp, maskEmailForAudit } from '@/lib/audit';
 import { reserve, release, trustedClientIp, rateLimit } from '@/lib/rate-limit';
 import { logError } from '@/lib/logger';
@@ -95,8 +95,7 @@ async function POST_handler(request: Request) {
     // Sucesso: a tentativa não conta como falha.
     for (const h of reservation.held) release(h.key);
 
-    const cookieStore = await cookies();
-    cookieStore.set(SESSION_COOKIE, createSessionToken(user.id, user.sessionVersion), sessionCookieOptions());
+    const token = createSessionToken(user.id, user.sessionVersion);
 
     await logAudit({
       userId: user.id,
@@ -107,7 +106,7 @@ async function POST_handler(request: Request) {
       ipAddress: extractClientIp(request),
     });
 
-    return NextResponse.json({
+    const res = NextResponse.json({
       success: true,
       user: {
         id: user.id,
@@ -117,6 +116,12 @@ async function POST_handler(request: Request) {
         branchName: user.branch?.name,
       },
     });
+    // Cookie novo em Path=/ e limpeza de cópias antigas em outros caminhos, todos como
+    // cabeçalhos próprios (cookies() do Next juntaria pelo nome e descartaria a sessão).
+    // Sessão primeiro (clientes que leem só o primeiro Set-Cookie pegam a sessão).
+    res.headers.append('Set-Cookie', sessionSetCookieHeader(token));
+    for (const c of staleSessionCookieClearers()) res.headers.append('Set-Cookie', c);
+    return res;
   } catch (error) {
     logError('Erro no login:', error);
     return NextResponse.json({ error: 'Erro ao autenticar usuário' }, { status: 500 });

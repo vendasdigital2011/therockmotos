@@ -35,6 +35,59 @@ export function createSessionToken(userId: string, sessionVersion: number): stri
   return `${data}.${sign(data)}`;
 }
 
+/**
+ * Todos os valores de motoflow_session do cabeçalho Cookie. O navegador pode
+ * mandar mais de um com o mesmo nome (caminhos diferentes, cookie antigo); o
+ * leitor padrão pega só um, que pode ser o velho e inválido.
+ */
+export function sessionTokensFromCookieHeader(header: string | null | undefined): string[] {
+  if (!header) return [];
+  const out: string[] = [];
+  for (const part of header.split(';')) {
+    const i = part.indexOf('=');
+    if (i <= 0) continue;
+    if (part.slice(0, i).trim() !== SESSION_COOKIE) continue;
+    const value = part.slice(i + 1).trim();
+    if (value) out.push(decodeURIComponent(value));
+  }
+  return out;
+}
+
+/** Sessões válidas (assinatura e validade), a mais recente primeiro. */
+export function validSessionsFromCookieHeader(header: string | null | undefined): SessionPayload[] {
+  return sessionTokensFromCookieHeader(header)
+    .map((t) => verifySessionToken(t))
+    .filter((p): p is SessionPayload => p !== null)
+    .sort((a, b) => b.exp - a.exp);
+}
+
+// Caminhos onde um cookie de sessão antigo pode ter ficado guardado.
+export const STALE_COOKIE_PATHS = ['/admin', '/api', '/api/auth', '/login'];
+
+// Atenção: em rotas, NÃO misturar cookies().set/delete com estes cabeçalhos: o Next
+// junta os cookies pelo nome e mantém só um. Login e logout usam apenas os cabeçalhos.
+
+/** Set-Cookie da sessão (Path=/), escrito à mão para conviver com os limpadores. */
+export function sessionSetCookieHeader(token: string): string {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  const expires = new Date(Date.now() + SESSION_MAX_AGE * 1000).toUTCString();
+  return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${SESSION_MAX_AGE}; Expires=${expires}; HttpOnly; SameSite=Lax${secure}`;
+}
+
+/** Set-Cookie que apaga a sessão em Path=/. */
+export function sessionClearCookieHeader(): string {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  return `${SESSION_COOKIE}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax${secure}`;
+}
+
+/** Cabeçalhos Set-Cookie que apagam cópias antigas do cookie fora de Path=/. */
+export function staleSessionCookieClearers(): string[] {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  return STALE_COOKIE_PATHS.map(
+    (path) => `${SESSION_COOKIE}=; Path=${path}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax${secure}`
+  );
+}
+
 export function verifySessionToken(token: string | undefined | null): SessionPayload | null {
   if (!token) return null;
   const dot = token.indexOf('.');
