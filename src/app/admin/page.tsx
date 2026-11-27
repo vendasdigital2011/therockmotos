@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { splitAddress } from '@/lib/person-rules';
 import {
   LayoutDashboard,
   Bike,
@@ -281,7 +282,7 @@ export default function AdminPage() {
         return [
           { label: 'Geral' },
           { label: 'Veículos' },
-          { label: selectedMoto ? `${selectedMoto.brand} ${selectedMoto.model} (${selectedMoto.plate})` : 'Ficha do Veículo', active: true }
+          { label: selectedMoto ? `${selectedMoto.brand} ${selectedMoto.model} (${selectedMoto.plate || 'sem placa'})` : 'Ficha do Veículo', active: true }
         ];
       case 'pessoas':
         return [{ label: 'Geral' }, { label: 'Cadastros' }, { label: 'Clientes & Fornecedores', active: true }];
@@ -317,6 +318,7 @@ export default function AdminPage() {
   const [motos, setMotos] = useState<Motorcycle[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
+  const [saleFilters, setSaleFilters] = useState({ from: '', to: '', customer: '', plate: '', sellerId: '', type: '' });
   const [finance, setFinance] = useState<FinancialEntry[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [team, setTeam] = useState<any[]>([]);
@@ -354,30 +356,30 @@ export default function AdminPage() {
 
   // Modal Novo Cadastro de Moto (PRD 03)
   const [showModalMoto, setShowModalMoto] = useState(false);
-  const [newBrand, setNewBrand] = useState('Honda');
+  const [newBrand, setNewBrand] = useState('');
   const [newModel, setNewModel] = useState('');
   const [newVersion, setNewVersion] = useState('');
   const [newPlate, setNewPlate] = useState('');
-  const [newYearMfg, setNewYearMfg] = useState(2023);
-  const [newYearModel, setNewYearModel] = useState(2023);
-  const [newColor, setNewColor] = useState('Preta');
-  const [newMileage, setNewMileage] = useState(15000);
-  const [newDisplacement, setNewDisplacement] = useState(300);
+  const [newYearMfg, setNewYearMfg] = useState(0);
+  const [newYearModel, setNewYearModel] = useState(0);
+  const [newColor, setNewColor] = useState('');
+  const [newMileage, setNewMileage] = useState(0);
+  const [newDisplacement, setNewDisplacement] = useState(0);
   const [newFuel, setNewFuel] = useState('Gasolina');
   const [newOwnership, setNewOwnership] = useState('PROPRIA');
   const [newCondition, setNewCondition] = useState('SEMINOVA');
-  const [newPublicPrice, setNewPublicPrice] = useState(35000);
-  const [newFipeValue, setNewFipeValue] = useState(36500);
+  const [newPublicPrice, setNewPublicPrice] = useState(0);
+  const [newFipeValue, setNewFipeValue] = useState(0);
   const [newFipeCode, setNewFipeCode] = useState('');
   const [newLocation, setNewLocation] = useState('Showroom');
-  const [newAcqCost, setNewAcqCost] = useState(28000);
+  const [newAcqCost, setNewAcqCost] = useState(0);
   const [newSupplierId, setNewSupplierId] = useState('');
   // COR-03: edição de preço público (ADMIN/GERENTE), com motivo obrigatório.
   const [priceEditOpen, setPriceEditOpen] = useState(false);
   const [priceEditValue, setPriceEditValue] = useState('');
   const [priceEditReason, setPriceEditReason] = useState('');
   const [savingPrice, setSavingPrice] = useState(false);
-  const [newFeatures, setNewFeatures] = useState<string[]>(['Freios ABS', 'Partida Elétrica']);
+  const [newFeatures, setNewFeatures] = useState<string[]>([]);
   const [savingMoto, setSavingMoto] = useState(false);
 
   // Modal Adicionar Custo (PRD 04)
@@ -418,8 +420,17 @@ export default function AdminPage() {
   const [salePaymentType, setSalePaymentType] = useState('A_VISTA');
   const [saleTradeAmount, setSaleTradeAmount] = useState(0);
   const [saleTradePlate, setSaleTradePlate] = useState('');
-  const [saleTradeBrand, setSaleTradeBrand] = useState('Yamaha');
+  const [saleTradeBrand, setSaleTradeBrand] = useState('');
   const [saleTradeModel, setSaleTradeModel] = useState('');
+  // COR-04: dados completos da moto recebida na troca (nada é inventado pelo sistema).
+  const [saleTradeYear, setSaleTradeYear] = useState('');
+  const [saleTradeColor, setSaleTradeColor] = useState('');
+  const [saleTradeMileage, setSaleTradeMileage] = useState('');
+  const [saleTradeOwner, setSaleTradeOwner] = useState('');
+  const [saleTradeOwnerDoc, setSaleTradeOwnerDoc] = useState('');
+  const [saleTradeDebts, setSaleTradeDebts] = useState('');
+  const [saleTradeDebtsDesc, setSaleTradeDebtsDesc] = useState('');
+  const [saleDiscount, setSaleDiscount] = useState('');
   const [submittingSale, setSubmittingSale] = useState(false);
 
   // Modal Nova Pessoa (PRD 02)
@@ -431,11 +442,20 @@ export default function AdminPage() {
   const [pDoc, setPDoc] = useState('');
   const [pPhone, setPPhone] = useState('');
   const [pEmail, setPEmail] = useState('');
-  const [pCity, setPCity] = useState('Florianópolis');
-  const [pState, setPState] = useState('SC');
+  // Sem cidade/UF pré-preenchidas: o endereço completo entra no COR-07.
+  const [pCity, setPCity] = useState('');
+  const [pState, setPState] = useState('');
   const [pAddress, setPAddress] = useState('');
   const [pNotes, setPNotes] = useState('');
   const [savingPerson, setSavingPerson] = useState(false);
+  // COR-07/08: endereço completo e edição de cadastro existente.
+  const [editingPersonId, setEditingPersonId] = useState<string | null>(null);
+  const [pCep, setPCep] = useState('');
+  const [pStreet, setPStreet] = useState('');
+  const [pNumber, setPNumber] = useState('');
+  const [pComplement, setPComplement] = useState('');
+  const [pNeighborhood, setPNeighborhood] = useState('');
+  const [pDocOriginal, setPDocOriginal] = useState('');
 
   // Modal Novo Usuário (PRD 01)
   const [showModalUser, setShowModalUser] = useState(false);
@@ -1113,6 +1133,26 @@ export default function AdminPage() {
     }
   };
 
+  // Abre o cadastro de moto sempre vazio (sem dados inventados nem do cadastro anterior).
+  const openNewMotoModal = () => {
+    setNewBrand('');
+    setNewModel('');
+    setNewVersion('');
+    setNewPlate('');
+    setNewYearMfg(0);
+    setNewYearModel(0);
+    setNewColor('');
+    setNewMileage(0);
+    setNewDisplacement(0);
+    setNewPublicPrice(0);
+    setNewFipeValue(0);
+    setNewFipeCode('');
+    setNewAcqCost(0);
+    setNewSupplierId('');
+    setNewFeatures([]);
+    setShowModalMoto(true);
+  };
+
   // Cadastro de Nova Moto (PRD 03)
   const handleCreateMoto = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1338,14 +1378,47 @@ export default function AdminPage() {
   const handleOpenSaleModal = (moto: Motorcycle) => {
     setSaleMotoId(moto.id);
     setSalePrice(moto.publicPrice);
-    setSaleTradeAmount(0);
     setSalePaymentType('A_VISTA');
+    // Formulário novo começa vazio (COR-06): nada de dados de venda anterior.
+    setSaleCustName('');
+    setSaleCustPhone('');
+    setSaleCustDoc('');
+    setSaleDiscount('');
+    setSaleTradeAmount(0);
+    setSaleTradePlate('');
+    setSaleTradeBrand('');
+    setSaleTradeModel('');
+    setSaleTradeYear('');
+    setSaleTradeColor('');
+    setSaleTradeMileage('');
+    setSaleTradeOwner('');
+    setSaleTradeOwnerDoc('');
+    setSaleTradeDebts('');
+    setSaleTradeDebtsDesc('');
     setShowModalSale(true);
   };
 
   const handleExecuteSale = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!saleMotoId || !saleCustName || !saleCustPhone) return;
+    if (submittingSale) return;
+    if (!saleMotoId || !saleCustName || !saleCustPhone) {
+      alert('Preencha a moto, o nome e o telefone do comprador.');
+      return;
+    }
+    const isTroca = salePaymentType === 'TROCA';
+    if (isTroca) {
+      const faltando = [
+        !(Number(saleTradeAmount) > 0) && 'valor de avaliação',
+        !saleTradeBrand.trim() && 'marca',
+        !saleTradeModel.trim() && 'modelo',
+        !saleTradeYear && 'ano',
+        !saleTradeColor.trim() && 'cor',
+      ].filter(Boolean);
+      if (faltando.length) {
+        alert(`Moto da troca: preencha ${faltando.join(', ')}.`);
+        return;
+      }
+    }
 
     setSubmittingSale(true);
     try {
@@ -1358,19 +1431,36 @@ export default function AdminPage() {
           customerPhone: saleCustPhone,
           customerDocument: saleCustDoc,
           salePrice: Number(salePrice),
+          discountAmount: saleDiscount ? Number(saleDiscount) : undefined,
           paymentType: salePaymentType,
-          tradeInAmount: salePaymentType === 'TROCA' ? Number(saleTradeAmount) : 0,
-          tradeInPlate: salePaymentType === 'TROCA' ? saleTradePlate : undefined,
-          tradeInBrand: salePaymentType === 'TROCA' ? saleTradeBrand : undefined,
-          tradeInModel: salePaymentType === 'TROCA' ? saleTradeModel : undefined,
-          tradeInYear: 2021,
+          ...(isTroca
+            ? {
+                tradeInAmount: Number(saleTradeAmount),
+                tradeInPlate: saleTradePlate || undefined,
+                tradeInBrand: saleTradeBrand,
+                tradeInModel: saleTradeModel,
+                tradeInYear: Number(saleTradeYear),
+                tradeInColor: saleTradeColor,
+                tradeInMileage: saleTradeMileage ? Number(saleTradeMileage) : undefined,
+                tradeInOwnerName: saleTradeOwner || undefined,
+                tradeInOwnerDocument: saleTradeOwnerDoc || undefined,
+                tradeInDebtsAmount: saleTradeDebts ? Number(saleTradeDebts) : undefined,
+                tradeInDebtsDescription: saleTradeDebtsDesc || undefined,
+              }
+            : { tradeInAmount: 0 }),
           sellerEmail: currentUser?.email,
         }),
       });
 
       if (res.ok) {
-        const data = await res.json();
-        showToast(`Venda concluída! Margem realizada: R$ ${data.grossProfit.toLocaleString('pt-BR')}`);
+        const data = await res.json().catch(() => ({}));
+        const s = data?.settlement;
+        const fmt = (n: number) => Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+        showToast(
+          s && s.tradeInValue > 0
+            ? `Venda concluída. Troca R$ ${fmt(s.tradeInValue)}; diferença a receber R$ ${fmt(s.cashAmount)}. Moto da troca aguardando revisão.`
+            : `Venda concluída: R$ ${fmt(s?.netPrice ?? Number(salePrice))}.`
+        );
         setShowModalSale(false);
         loadData();
       } else {
@@ -1385,37 +1475,124 @@ export default function AdminPage() {
   };
 
   // Pessoas
+  // Limpa o formulário (cadastro novo sempre começa vazio — COR-06).
+  const resetPersonForm = () => {
+    setEditingPersonId(null);
+    setPName('');
+    setPTradeName('');
+    setPType('PF');
+    setPRoles('CLIENTE');
+    setPDoc('');
+    setPDocOriginal('');
+    setPPhone('');
+    setPEmail('');
+    setPCep('');
+    setPStreet('');
+    setPNumber('');
+    setPComplement('');
+    setPNeighborhood('');
+    setPCity('');
+    setPState('');
+    setPAddress('');
+    setPNotes('');
+  };
+
+  // Abre o cadastro de uma pessoa escolhida na lista para edição (COR-08).
+  const handleEditPerson = (p: any) => {
+    const parts = splitAddress(p.address);
+    setEditingPersonId(p.id);
+    setPName(p.name || '');
+    setPTradeName(p.tradeName || '');
+    setPType(p.personType === 'PJ' ? 'PJ' : 'PF');
+    setPRoles(p.roles || 'CLIENTE');
+    setPDoc(p.document || '');
+    setPDocOriginal(p.document || '');
+    setPPhone(p.phone || '');
+    setPEmail(p.email || '');
+    setPCep(p.postalCode || '');
+    setPStreet(parts.street);
+    setPNumber(parts.number);
+    setPComplement(parts.complement);
+    setPNeighborhood(p.neighborhood || '');
+    setPCity(p.city || '');
+    setPState(p.state || '');
+    setPNotes(p.notes || '');
+    setPAddress(p.address || ''); // original, para só reenviar o endereço se ele mudar
+    setShowModalPerson(true);
+  };
+
+  const handleArchivePerson = async (p: any) => {
+    const reason = window.prompt(
+      `Arquivar o cadastro de ${p.name}?\n\nO cadastro sai das listas e buscas, mas vendas, contratos e títulos continuam ligados a ele.\n\nInforme o motivo:`
+    );
+    if (reason === null) return;
+    if (reason.trim().length < 3) { alert('Informe o motivo.'); return; }
+    const res = await fetch(`/api/people/${p.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'archive', reason: reason.trim() }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      showToast(`Cadastro de ${p.name} arquivado.`);
+      loadData();
+    } else {
+      alert(data.error || 'Não foi possível arquivar.');
+    }
+  };
+
   const handleCreatePerson = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pName || !pPhone) return;
+    if (savingPerson) return;
+    if (!pName || !pPhone) {
+      alert('Informe nome e telefone.');
+      return;
+    }
+
+    const payload: Record<string, any> = {
+      name: pName,
+      tradeName: pTradeName,
+      personType: pType,
+      roles: pRoles,
+      phone: pPhone,
+      email: pEmail,
+      postalCode: pCep,
+      street: pStreet,
+      number: pNumber,
+      complement: pComplement,
+      neighborhood: pNeighborhood,
+      city: pCity,
+      state: pState,
+      notes: pNotes,
+    };
+    // Edição: endereço antigo em formato livre não é reescrito se o usuário não mexeu nele.
+    if (editingPersonId) {
+      const orig = splitAddress(pAddress);
+      if (orig.street === pStreet && orig.number === pNumber && orig.complement === pComplement) {
+        delete payload.street;
+        delete payload.number;
+        delete payload.complement;
+      }
+    }
+    // Documento: no cadastro novo vai se preenchido; na edição só se mudou e não está mascarado.
+    if (!editingPersonId) {
+      if (pDoc) payload.document = pDoc;
+    } else if (pDoc !== pDocOriginal && !pDoc.includes('•') && !pDoc.includes('*')) {
+      payload.document = pDoc;
+    }
 
     setSavingPerson(true);
     try {
-      const res = await fetch('/api/people', {
-        method: 'POST',
+      const res = await fetch(editingPersonId ? `/api/people/${editingPersonId}` : '/api/people', {
+        method: editingPersonId ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: pName,
-          tradeName: pTradeName,
-          personType: pType,
-          roles: pRoles,
-          document: pDoc,
-          phone: pPhone,
-          email: pEmail,
-          city: pCity,
-          state: pState,
-          address: pAddress,
-          notes: pNotes,
-        }),
+        body: JSON.stringify(payload),
       });
 
       if (res.ok) {
-        showToast(`Cadastro de ${pName} realizado com sucesso!`);
+        showToast(editingPersonId ? `Cadastro de ${pName} atualizado.` : `Cadastro de ${pName} realizado com sucesso!`);
         setShowModalPerson(false);
-        setPName('');
-        setPTradeName('');
-        setPDoc('');
-        setPPhone('');
+        resetPersonForm();
         loadData();
       } else {
         const err = await res.json();
@@ -1731,9 +1908,23 @@ export default function AdminPage() {
         setSalePrice(foundMoto.publicPrice);
       }
     }
+    // Dados vêm do lead escolhido pelo usuário; o restante começa vazio.
     setSaleCustName(lead.name);
     setSaleCustPhone(lead.phone);
     setSaleCustDoc('');
+    setSalePaymentType('A_VISTA');
+    setSaleDiscount('');
+    setSaleTradeAmount(0);
+    setSaleTradePlate('');
+    setSaleTradeBrand('');
+    setSaleTradeModel('');
+    setSaleTradeYear('');
+    setSaleTradeColor('');
+    setSaleTradeMileage('');
+    setSaleTradeOwner('');
+    setSaleTradeOwnerDoc('');
+    setSaleTradeDebts('');
+    setSaleTradeDebtsDesc('');
     setShowModalSale(true);
   };
 
@@ -2448,7 +2639,7 @@ export default function AdminPage() {
             </div>
 
             <button
-              onClick={() => setShowModalMoto(true)}
+              onClick={openNewMotoModal}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#6d3df5] hover:bg-[#5b32d0] text-white text-xs font-bold rounded-xl shadow-md shadow-purple-500/20 transition cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" /> Nova Moto
@@ -2860,7 +3051,7 @@ export default function AdminPage() {
                 </div>
 
                 <button
-                  onClick={() => setShowModalMoto(true)}
+                  onClick={openNewMotoModal}
                   className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#6d3df5] hover:bg-[#5b32d0] text-white text-xs font-bold rounded-xl shadow-lg shadow-purple-500/20 transition cursor-pointer"
                 >
                   <Plus className="w-4 h-4" /> Cadastrar Moto
@@ -2949,7 +3140,7 @@ export default function AdminPage() {
                                   <div className="text-slate-900 font-extrabold">{m.brand} {m.model}</div>
                                   <div className="flex items-center gap-1.5 mt-0.5">
                                     <span className="text-[10px] font-mono font-bold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
-                                      {m.plate}
+                                      {m.plate || 'sem placa'}
                                     </span>
                                     {m.displacement && (
                                       <span className="text-[10px] text-slate-500 font-semibold">
@@ -2957,6 +3148,29 @@ export default function AdminPage() {
                                       </span>
                                     )}
                                   </div>
+                                  {/* COR-10: indicadores a partir dos dados existentes */}
+                                  {(() => {
+                                    const mm = m as any;
+                                    let photos = 0;
+                                    try {
+                                      const imgs = typeof mm.images === 'string' ? JSON.parse(mm.images) : mm.images;
+                                      photos = Array.isArray(imgs) ? imgs.length : 0;
+                                    } catch { photos = 0; }
+                                    if (!photos && mm.imageUrl) photos = 1;
+                                    const debts = (m.costs || []).filter((c: any) => c.status === 'PREVISTO' && c.category === 'DOCUMENTACAO');
+                                    const debtsTotal = debts.reduce((t: number, c: any) => t + c.amount, 0);
+                                    return (
+                                      <div className="flex flex-wrap items-center gap-1 mt-1 text-[9px] font-semibold">
+                                        {mm.location && <span className="text-slate-500">📍 {mm.location}</span>}
+                                        <span className={photos ? 'text-slate-500' : 'text-amber-700'}>📷 {photos} foto{photos === 1 ? '' : 's'}</span>
+                                        {canViewCosts && debts.length > 0 && (
+                                          <span className="text-rose-700 bg-rose-50 border border-rose-200 px-1 rounded">
+                                            Débitos R$ {debtsTotal.toLocaleString('pt-BR')}
+                                          </span>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                                 </div>
                               </div>
                             </td>
@@ -3177,7 +3391,7 @@ export default function AdminPage() {
                     </button>
                   )}
 
-                  {selectedMoto.status !== 'VENDIDA' && (
+                  {!['VENDIDA', 'AGUARDANDO_REVISAO', 'ARQUIVADA'].includes(selectedMoto.status) && (
                     <button
                       onClick={() => handleOpenSaleModal(selectedMoto)}
                       className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-md shadow-emerald-600/20 transition cursor-pointer"
@@ -3368,24 +3582,24 @@ export default function AdminPage() {
                         <div className="flex justify-between items-center py-2 border-b border-slate-100">
                           <span className="text-slate-500">Placa Oficial:</span>
                           <span className="font-mono font-black text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
-                            {selectedMoto.plate}
+                            {selectedMoto.plate || 'sem placa'}
                           </span>
                         </div>
                         <div className="flex justify-between items-center py-2 border-b border-slate-100">
                           <span className="text-slate-500">Renavam:</span>
                           <span className="font-mono font-bold text-slate-800">
-                            {canViewCosts ? (selectedMoto.renavam || '12345678901') : '123456*****'}
+                            {canViewCosts ? (selectedMoto.renavam || 'Não informado') : 'Restrito ao gerente/financeiro'}
                           </span>
                         </div>
                         <div className="flex justify-between items-center py-2 border-b border-slate-100">
                           <span className="text-slate-500">Chassi:</span>
                           <span className="font-mono font-bold text-slate-800">
-                            {canViewCosts ? (selectedMoto.chassis || '9C2JC4100MR001234') : '9C2JC4100MR******'}
+                            {selectedMoto.chassis || 'Não informado'}
                           </span>
                         </div>
                         <div className="flex justify-between items-center py-2 border-b border-slate-100">
                           <span className="text-slate-500">Localização Física:</span>
-                          <span className="font-bold text-purple-700">{selectedMoto.location || 'Showroom Principal'}</span>
+                          <span className="font-bold text-purple-700">{selectedMoto.location || 'Não informada'}</span>
                         </div>
                         <div className="flex justify-between items-center py-2">
                           <span className="text-slate-500">Situação Cadastral:</span>
@@ -3724,7 +3938,7 @@ export default function AdminPage() {
 
                               {task.partner?.phone && (
                                 <a
-                                  href={`https://wa.me/55${task.partner.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Olá! Gostaria de verificar a OS sobre a moto ${selectedMoto.brand} ${selectedMoto.model} (${selectedMoto.plate}): ${task.title}`)}`}
+                                  href={`https://wa.me/55${task.partner.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Olá! Gostaria de verificar a OS sobre a moto ${selectedMoto.brand} ${selectedMoto.model} (${selectedMoto.plate || "sem placa"}): ${task.title}`)}`}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="p-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-bold transition flex items-center gap-1"
@@ -3939,6 +4153,62 @@ export default function AdminPage() {
                 </div>
               </div>
 
+              {/* COR-09: filtros de negociação (aplicados no servidor) */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const qs = new URLSearchParams(
+                    Object.entries(saleFilters).filter(([, v]) => v) as [string, string][]
+                  ).toString();
+                  const res = await fetch(`/api/sales${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
+                  if (res.ok) setSales(await res.json());
+                  else showToast('Não foi possível filtrar as vendas');
+                }}
+                className="bg-white rounded-2xl border border-slate-200/80 p-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 items-end"
+              >
+                <label className="text-[10px] font-bold text-slate-500">De
+                  <input type="date" value={saleFilters.from} onChange={(e) => setSaleFilters({ ...saleFilters, from: e.target.value })} className="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
+                </label>
+                <label className="text-[10px] font-bold text-slate-500">Até
+                  <input type="date" value={saleFilters.to} onChange={(e) => setSaleFilters({ ...saleFilters, to: e.target.value })} className="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
+                </label>
+                <label className="text-[10px] font-bold text-slate-500">Cliente
+                  <input type="text" autoComplete="off" placeholder="Nome" value={saleFilters.customer} onChange={(e) => setSaleFilters({ ...saleFilters, customer: e.target.value })} className="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
+                </label>
+                <label className="text-[10px] font-bold text-slate-500">Placa
+                  <input type="text" autoComplete="off" placeholder="ABC1D23" value={saleFilters.plate} onChange={(e) => setSaleFilters({ ...saleFilters, plate: e.target.value })} className="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-mono uppercase" />
+                </label>
+                <label className="text-[10px] font-bold text-slate-500">Vendedor
+                  <select value={saleFilters.sellerId} onChange={(e) => setSaleFilters({ ...saleFilters, sellerId: e.target.value })} className="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-slate-200 text-xs">
+                    <option value="">Todos</option>
+                    {team.map((u: any) => (
+                      <option key={u.id} value={u.id}>{u.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-[10px] font-bold text-slate-500">Tipo
+                  <select value={saleFilters.type} onChange={(e) => setSaleFilters({ ...saleFilters, type: e.target.value })} className="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-slate-200 text-xs">
+                    <option value="">Todos</option>
+                    <option value="A_VISTA">À vista</option>
+                    <option value="FINANCIAMENTO">Financiamento</option>
+                    <option value="TROCA">Com troca</option>
+                  </select>
+                </label>
+                <div className="flex gap-1.5">
+                  <button type="submit" className="flex-1 px-3 py-1.5 bg-[#6d3df5] hover:bg-[#5b32d0] text-white text-xs font-bold rounded-lg cursor-pointer">Filtrar</button>
+                  <button
+                    type="button"
+                    onClick={() => { setSaleFilters({ from: '', to: '', customer: '', plate: '', sellerId: '', type: '' }); loadData(); }}
+                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                </div>
+              </form>
+              {sales.length === 0 && (
+                <p className="text-xs text-slate-500 px-1">Nenhuma venda encontrada com esses filtros.</p>
+              )}
+
               <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
@@ -3988,6 +4258,35 @@ export default function AdminPage() {
                             >
                               <Printer className="w-3.5 h-3.5" /> Contrato & Garantia
                             </button>
+                            {(currentUser?.role === 'ADMIN' || currentUser?.role === 'GERENTE') && (
+                              <button
+                                onClick={async () => {
+                                  const reason = window.prompt(
+                                    `Cancelar a venda de ${s.motorcycle.brand} ${s.motorcycle.model} para ${s.customer.name}?\n\n` +
+                                    'A moto volta para o estoque (fora da vitrine), a moto da troca é arquivada e os títulos da venda são cancelados.\n\n' +
+                                    'Informe o motivo:'
+                                  );
+                                  if (reason === null) return;
+                                  if (reason.trim().length < 5) { alert('Informe um motivo com pelo menos 5 caracteres.'); return; }
+                                  const res = await fetch(`/api/sales/${s.id}`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ action: 'cancel', reason: reason.trim() }),
+                                  });
+                                  const data = await res.json().catch(() => ({}));
+                                  if (res.ok) {
+                                    showToast(`Venda cancelada. ${data.titulosCancelados ?? 0} título(s) cancelado(s).`);
+                                    loadData();
+                                  } else {
+                                    alert(data.error || 'Não foi possível cancelar a venda.');
+                                  }
+                                }}
+                                className="ml-1.5 inline-flex items-center px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-lg transition cursor-pointer"
+                                title="Cancelar venda com reversão auditada"
+                              >
+                                Cancelar venda
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -4017,7 +4316,11 @@ export default function AdminPage() {
                 </div>
 
                 <button
-                  onClick={() => setShowModalPerson(true)}
+                  onClick={() => {
+                    // COR-06: cadastro novo sempre começa vazio, sem dados de outra pessoa.
+                    resetPersonForm();
+                    setShowModalPerson(true);
+                  }}
                   className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#6d3df5] hover:bg-[#5b32d0] text-white text-xs font-bold rounded-xl shadow-lg shadow-purple-500/20 transition cursor-pointer"
                 >
                   <Plus className="w-4 h-4" /> Cadastrar Pessoa / Empresa
@@ -4093,9 +4396,9 @@ export default function AdminPage() {
                             </a>
                           </td>
                           <td className="py-3.5 px-4 text-slate-500">
-                            {p.city ? `${p.city}/${p.state || 'SC'}` : '—'}
+                            {p.city ? `${p.city}${p.state ? `/${p.state}` : ''}` : '—'}
                           </td>
-                          <td className="py-3.5 px-4 text-center">
+                          <td className="py-3.5 px-4 text-center whitespace-nowrap">
                             <a
                               href={`https://wa.me/55${p.phone.replace(/\D/g, '')}?text=${encodeURIComponent('Olá, tudo bem? Mensagem da The Rock Moto Shop.')}`}
                               target="_blank"
@@ -4104,6 +4407,20 @@ export default function AdminPage() {
                             >
                               Conversar
                             </a>
+                            <button
+                              onClick={() => handleEditPerson(p)}
+                              className="ml-1.5 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition cursor-pointer"
+                            >
+                              Editar
+                            </button>
+                            {(currentUser?.role === 'ADMIN' || currentUser?.role === 'GERENTE') && (
+                              <button
+                                onClick={() => handleArchivePerson(p)}
+                                className="ml-1.5 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-lg transition cursor-pointer"
+                              >
+                                Arquivar
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -6287,6 +6604,7 @@ export default function AdminPage() {
                     onChange={(e) => setNewBrand(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
                   >
+                    <option value="">Selecione...</option>
                     <option value="BMW">BMW</option>
                     <option value="Honda">Honda</option>
                     <option value="Yamaha">Yamaha</option>
@@ -6339,7 +6657,7 @@ export default function AdminPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">Cilindrada (cc)</label>
                   <input
                     type="number"
-                    value={newDisplacement}
+                    value={newDisplacement || ''}
                     onChange={(e) => setNewDisplacement(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"
                   />
@@ -6349,7 +6667,7 @@ export default function AdminPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">Ano Fab.</label>
                   <input
                     type="number"
-                    value={newYearMfg}
+                    value={newYearMfg || ''}
                     onChange={(e) => setNewYearMfg(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"
                   />
@@ -6359,7 +6677,7 @@ export default function AdminPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">Ano Mod.</label>
                   <input
                     type="number"
-                    value={newYearModel}
+                    value={newYearModel || ''}
                     onChange={(e) => setNewYearModel(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"
                   />
@@ -6381,7 +6699,7 @@ export default function AdminPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">Km Rodados</label>
                   <input
                     type="number"
-                    value={newMileage}
+                    value={newMileage || ''}
                     onChange={(e) => setNewMileage(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"
                   />
@@ -6409,7 +6727,7 @@ export default function AdminPage() {
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">Valor FIPE (R$)</label>
                     <input
                       type="number"
-                      value={newFipeValue}
+                      value={newFipeValue || ''}
                       onChange={(e) => setNewFipeValue(Number(e.target.value))}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono font-bold bg-white"
                     />
@@ -6454,7 +6772,7 @@ export default function AdminPage() {
                     <input
                       type="number"
                       required
-                      value={newAcqCost}
+                      value={newAcqCost || ''}
                       onChange={(e) => setNewAcqCost(Number(e.target.value))}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono font-bold bg-white"
                     />
@@ -6472,7 +6790,7 @@ export default function AdminPage() {
                     <input
                       type="number"
                       required
-                      value={newPublicPrice}
+                      value={newPublicPrice || ''}
                       onChange={(e) => setNewPublicPrice(Number(e.target.value))}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono font-bold bg-white text-purple-700"
                     />
@@ -6511,7 +6829,7 @@ export default function AdminPage() {
                   <DollarSign className="w-4 h-4 text-emerald-600" /> Lançar Custo na Moto
                 </h3>
                 <p className="text-xs text-slate-400">
-                  {selectedMoto.brand} {selectedMoto.model} ({selectedMoto.plate})
+                  {selectedMoto.brand} {selectedMoto.model} ({selectedMoto.plate || 'sem placa'})
                 </p>
               </div>
               <button
@@ -6625,7 +6943,7 @@ export default function AdminPage() {
                   <Wrench className="w-4 h-4 text-purple-600" /> Nova Pendência / OS de Preparação
                 </h3>
                 <p className="text-xs text-slate-400">
-                  {selectedMoto.brand} {selectedMoto.model} ({selectedMoto.plate})
+                  {selectedMoto.brand} {selectedMoto.model} ({selectedMoto.plate || 'sem placa'})
                 </p>
               </div>
               <button
@@ -6818,7 +7136,7 @@ export default function AdminPage() {
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
               <div>
                 <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                  <Contact className="w-5 h-5 text-purple-600" /> Cadastrar Pessoa ou Parceiro
+                  <Contact className="w-5 h-5 text-purple-600" /> {editingPersonId ? 'Editar cadastro' : 'Cadastrar Pessoa ou Parceiro'}
                 </h3>
                 <p className="text-xs text-slate-400">
                   Cadastro com detecção de duplicidade por CPF/CNPJ e múltiplos papéis
@@ -6832,7 +7150,7 @@ export default function AdminPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreatePerson} className="space-y-4">
+            <form onSubmit={handleCreatePerson} autoComplete="off" className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Tipo de Pessoa *</label>
@@ -6870,6 +7188,8 @@ export default function AdminPage() {
                   type="text"
                   required
                   placeholder={pType === 'PF' ? 'Ex: Carlos Silva' : 'Ex: Auto Peças e Mecânica Silva Ltda'}
+                  name="pessoa-nome"
+                  autoComplete="off"
                   value={pName}
                   onChange={(e) => setPName(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"
@@ -6882,6 +7202,8 @@ export default function AdminPage() {
                   <input
                     type="text"
                     placeholder="Ex: MotoSilva"
+                    name="pessoa-fantasia"
+                    autoComplete="off"
                     value={pTradeName}
                     onChange={(e) => setPTradeName(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"
@@ -6897,6 +7219,8 @@ export default function AdminPage() {
                   <input
                     type="text"
                     placeholder={pType === 'PF' ? '000.000.000-00' : '00.000.000/0001-00'}
+                    name="pessoa-documento"
+                    autoComplete="off"
                     value={pDoc}
                     onChange={(e) => setPDoc(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono font-bold"
@@ -6909,9 +7233,100 @@ export default function AdminPage() {
                     type="tel"
                     required
                     placeholder="(48) 99999-9999"
+                    name="pessoa-telefone"
+                    autoComplete="off"
                     value={pPhone}
                     onChange={(e) => setPPhone(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">E-mail</label>
+                <input
+                  type="email"
+                  name="pessoa-email"
+                  autoComplete="off"
+                  placeholder="cliente@exemplo.com"
+                  value={pEmail}
+                  onChange={(e) => setPEmail(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"
+                />
+              </div>
+
+              {/* COR-07: endereço completo (obrigatório só para emitir contrato) */}
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                <span className="text-xs font-bold text-slate-700 block">Endereço</span>
+                <div className="grid grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    name="pessoa-cep"
+                    autoComplete="off"
+                    inputMode="numeric"
+                    placeholder="CEP"
+                    value={pCep}
+                    onChange={(e) => setPCep(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white"
+                  />
+                  <input
+                    type="text"
+                    name="pessoa-logradouro"
+                    autoComplete="off"
+                    placeholder="Logradouro (rua, avenida)"
+                    value={pStreet}
+                    onChange={(e) => setPStreet(e.target.value)}
+                    className="col-span-2 w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    name="pessoa-numero"
+                    autoComplete="off"
+                    placeholder="Número"
+                    value={pNumber}
+                    onChange={(e) => setPNumber(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                  />
+                  <input
+                    type="text"
+                    name="pessoa-complemento"
+                    autoComplete="off"
+                    placeholder="Complemento"
+                    value={pComplement}
+                    onChange={(e) => setPComplement(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                  />
+                  <input
+                    type="text"
+                    name="pessoa-bairro"
+                    autoComplete="off"
+                    placeholder="Bairro"
+                    value={pNeighborhood}
+                    onChange={(e) => setPNeighborhood(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    name="pessoa-cidade"
+                    autoComplete="off"
+                    placeholder="Cidade"
+                    value={pCity}
+                    onChange={(e) => setPCity(e.target.value)}
+                    className="col-span-2 w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                  />
+                  <input
+                    type="text"
+                    name="pessoa-uf"
+                    autoComplete="off"
+                    maxLength={2}
+                    placeholder="UF"
+                    value={pState}
+                    onChange={(e) => setPState(e.target.value.toUpperCase())}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono uppercase bg-white"
                   />
                 </div>
               </div>
@@ -6973,10 +7388,10 @@ export default function AdminPage() {
                   className="w-full px-3 py-2 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-800"
                 >
                   {motos
-                    .filter((m) => m.status !== 'VENDIDA')
+                    .filter((m) => !['VENDIDA', 'AGUARDANDO_REVISAO', 'ARQUIVADA'].includes(m.status))
                     .map((m) => (
                       <option key={m.id} value={m.id}>
-                        {m.brand} {m.model} ({m.plate}) — Preço sugerido: R$ {m.publicPrice.toLocaleString('pt-BR')}
+                        {m.brand} {m.model} ({m.plate || 'sem placa'}) — Preço sugerido: R$ {m.publicPrice.toLocaleString('pt-BR')}
                       </option>
                     ))}
                 </select>
@@ -6991,6 +7406,8 @@ export default function AdminPage() {
                     <input
                       type="text"
                       required
+                      name="comprador-nome"
+                      autoComplete="off"
                       placeholder="Nome Completo do Cliente *"
                       value={saleCustName}
                       onChange={(e) => setSaleCustName(e.target.value)}
@@ -7000,6 +7417,8 @@ export default function AdminPage() {
                   <div>
                     <input
                       type="text"
+                      name="comprador-documento"
+                      autoComplete="off"
                       placeholder="CPF / CNPJ"
                       value={saleCustDoc}
                       onChange={(e) => setSaleCustDoc(e.target.value)}
@@ -7011,6 +7430,8 @@ export default function AdminPage() {
                   <input
                     type="tel"
                     required
+                    name="comprador-telefone"
+                    autoComplete="off"
                     placeholder="Telefone / WhatsApp com DDD *"
                     value={saleCustPhone}
                     onChange={(e) => setSaleCustPhone(e.target.value)}
@@ -7048,41 +7469,134 @@ export default function AdminPage() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-[11px] text-slate-500 block mb-1">Desconto (R$)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      autoComplete="off"
+                      placeholder="0,00"
+                      value={saleDiscount}
+                      onChange={(e) => setSaleDiscount(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block mb-1">Preço com desconto</span>
+                    <div className="px-3 py-2 bg-slate-100 rounded-xl text-xs font-mono font-bold text-slate-900">
+                      R$ {Math.max(0, Number(salePrice) - Number(saleDiscount || 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                </div>
+
                 {salePaymentType === 'TROCA' && (
                   <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-xl space-y-3">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-                      <Repeat className="w-4 h-4 text-amber-700" /> Moto dada na Troca (Entrada Automática no Pátio)
+                      <Repeat className="w-4 h-4 text-amber-700" /> Moto recebida na troca (entra como pré-cadastro, aguardando revisão)
                     </div>
-                    <div className="grid grid-cols-3 gap-3">
-                      <div>
-                        <input
-                          type="text"
-                          required
-                          placeholder="Placa da Troca *"
-                          value={saleTradePlate}
-                          onChange={(e) => setSaleTradePlate(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-mono font-bold uppercase bg-white"
-                        />
-                      </div>
-                      <div className="col-span-2">
-                        <input
-                          type="text"
-                          required
-                          placeholder="Modelo (ex: Yamaha Fazer 250) *"
-                          value={saleTradeModel}
-                          onChange={(e) => setSaleTradeModel(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-medium bg-white"
-                        />
-                      </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        placeholder="Marca *"
+                        value={saleTradeBrand}
+                        onChange={(e) => setSaleTradeBrand(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-medium bg-white"
+                      />
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        placeholder="Modelo *"
+                        value={saleTradeModel}
+                        onChange={(e) => setSaleTradeModel(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-medium bg-white"
+                      />
+                      <input
+                        type="number"
+                        autoComplete="off"
+                        placeholder="Ano *"
+                        min="1950"
+                        max={new Date().getFullYear() + 1}
+                        value={saleTradeYear}
+                        onChange={(e) => setSaleTradeYear(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-mono bg-white"
+                      />
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        placeholder="Cor *"
+                        value={saleTradeColor}
+                        onChange={(e) => setSaleTradeColor(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-medium bg-white"
+                      />
+                      <input
+                        type="number"
+                        autoComplete="off"
+                        placeholder="Km (opcional)"
+                        min="0"
+                        value={saleTradeMileage}
+                        onChange={(e) => setSaleTradeMileage(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-mono bg-white"
+                      />
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        placeholder="Placa (opcional)"
+                        value={saleTradePlate}
+                        onChange={(e) => setSaleTradePlate(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-mono font-bold uppercase bg-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        placeholder="Proprietário (vazio = o próprio comprador)"
+                        value={saleTradeOwner}
+                        onChange={(e) => setSaleTradeOwner(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-medium bg-white"
+                      />
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        placeholder="CPF/CNPJ do proprietário (opcional)"
+                        value={saleTradeOwnerDoc}
+                        onChange={(e) => setSaleTradeOwnerDoc(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-mono bg-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-[140px_1fr] gap-3">
+                      <input
+                        type="number"
+                        autoComplete="off"
+                        min="0"
+                        step="0.01"
+                        placeholder="Débitos (R$)"
+                        value={saleTradeDebts}
+                        onChange={(e) => setSaleTradeDebts(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-mono bg-white"
+                      />
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        placeholder="Débitos conhecidos (multas, IPVA, quitação...)"
+                        value={saleTradeDebtsDesc}
+                        onChange={(e) => setSaleTradeDebtsDesc(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs bg-white"
+                      />
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <span className="text-[10px] text-amber-800 block mb-1 font-semibold">
-                          Valor Avaliado na Troca (R$)
+                          Valor de avaliação da troca (R$) *
                         </span>
                         <input
                           type="number"
-                          required
+                          min="0"
+                          step="0.01"
+                          autoComplete="off"
                           value={saleTradeAmount}
                           onChange={(e) => setSaleTradeAmount(Number(e.target.value))}
                           className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs font-mono font-bold bg-white"
@@ -7090,13 +7604,16 @@ export default function AdminPage() {
                       </div>
                       <div>
                         <span className="text-[10px] text-amber-800 block mb-1 font-semibold">
-                          Saldo Restante a Receber (R$)
+                          Diferença a receber em dinheiro
                         </span>
                         <div className="px-3 py-2 bg-amber-100 rounded-xl text-xs font-mono font-black text-amber-950">
-                          R$ {(salePrice - saleTradeAmount).toLocaleString('pt-BR')}
+                          R$ {(Number(salePrice) - Number(saleDiscount || 0) - Number(saleTradeAmount || 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                         </div>
                       </div>
                     </div>
+                    <p className="text-[10px] text-amber-900">
+                      Diferença = preço − desconto − valor da troca. Débitos informados viram conta a pagar vinculada à moto recebida.
+                    </p>
                   </div>
                 )}
               </div>
@@ -7227,6 +7744,8 @@ export default function AdminPage() {
                   type="text"
                   required
                   placeholder="Ex: João da Silva"
+                  name="novo-usuario-nome"
+                  autoComplete="off"
                   value={newUserName}
                   onChange={(e) => setNewUserName(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"
@@ -7239,6 +7758,8 @@ export default function AdminPage() {
                   type="email"
                   required
                   placeholder="joao@therockmotos.com.br"
+                  name="novo-usuario-email"
+                  autoComplete="off"
                   value={newUserEmail}
                   onChange={(e) => setNewUserEmail(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"

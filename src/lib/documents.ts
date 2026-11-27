@@ -65,6 +65,9 @@ export interface FinancialContractData {
   tradeInAmount?: number;
   tradeInPlate?: string;
   tradeInModel?: string;
+  tradeInOwner?: string;
+  tradeInDebtsAmount?: number;
+  tradeInDebtsDescription?: string;
   paymentType: string;
   depositAmount?: number;
   depositDate?: string;
@@ -117,6 +120,14 @@ const formatDateTimeBr = (d?: string | Date) => {
 /**
  * 1. CONTRATO DE COMPRA E VENDA DE VEÍCULO USADO
  */
+// Endereço da parte montado só com o que existe (nada de cidade/UF padrão inventada).
+function partyAddress(p: ContractParty): string {
+  const parts = [p.address, p.neighborhood, [p.city, p.state].filter(Boolean).join(' - '), p.zipCode ? `CEP ${p.zipCode}` : '']
+    .map((x) => (x || '').trim())
+    .filter(Boolean);
+  return parts.length ? parts.join(', ') : 'endereço não informado';
+}
+
 export function generateSaleContractHtml(
   buyer: ContractParty,
   vehicle: VehicleContractData,
@@ -143,7 +154,7 @@ export function generateSaleContractHtml(
       <div class="section-block">
         <h4>1. DAS PARTES CONTRATANTES</h4>
         <p><strong>VENDEDORA:</strong> <strong>${THE_ROCK_COMPANY.name}</strong>, pessoa jurídica de direito privado, inscrita no CNPJ/MF sob o nº ${THE_ROCK_COMPANY.cnpj}, Inscrição Estadual nº ${THE_ROCK_COMPANY.ie}, com sede na ${THE_ROCK_COMPANY.address}, Bairro ${THE_ROCK_COMPANY.neighborhood}, Florianópolis - SC, CEP ${THE_ROCK_COMPANY.zipCode}, neste ato representada por seu gestor comercial <em>${sellerName}</em>.</p>
-        <p><strong>COMPRADOR(A):</strong> <strong>${buyer.name}</strong>, inscrito(a) no CPF/MF sob o nº <strong>${buyer.document || 'Não informado'}</strong>, RG: ${buyer.rg || 'Não informado'}, residente e domiciliado(a) na ${buyer.address || 'Endereço cadastral'}, ${buyer.neighborhood || ''}, ${buyer.city || 'Florianópolis'} - ${buyer.state || 'SC'}, Telefone: ${buyer.phone || 'Não informado'}.</p>
+        <p><strong>COMPRADOR(A):</strong> <strong>${buyer.name}</strong>, inscrito(a) no CPF/MF sob o nº <strong>${buyer.document || 'Não informado'}</strong>, RG: ${buyer.rg || 'Não informado'}, residente e domiciliado(a) em ${partyAddress(buyer)}, Telefone: ${buyer.phone || 'Não informado'}.</p>
       </div>
 
       <div class="section-block">
@@ -173,7 +184,7 @@ export function generateSaleContractHtml(
         <ul class="payment-list">
           ${financial.entryAmount && financial.entryAmount > 0 ? `<li><strong>Entrada / Sinal:</strong> ${formatCurrency(financial.entryAmount)} pago via ${financial.entryMethod || 'Transferência bancária / PIX'} à Vendedora nesta data.</li>` : ''}
           ${financial.financedAmount && financial.financedAmount > 0 ? `<li><strong>Financiamento Bancário:</strong> ${formatCurrency(financial.financedAmount)} através da instituição financeira parceira.</li>` : ''}
-          ${financial.tradeInAmount && financial.tradeInAmount > 0 ? `<li><strong>Veículo Usado em Troca:</strong> ${formatCurrency(financial.tradeInAmount)} referente à entrega da motocicleta ${financial.tradeInModel || 'usada'} (Placa: ${financial.tradeInPlate || 'S/P'}), desembaraçada de ônus.</li>` : ''}
+          ${financial.tradeInAmount && financial.tradeInAmount > 0 ? `<li><strong>Veículo Usado em Troca:</strong> ${formatCurrency(financial.tradeInAmount)} referente à entrega da motocicleta ${financial.tradeInModel || 'usada'} (Placa: ${financial.tradeInPlate || 'S/P'})${financial.tradeInOwner ? `, de propriedade de ${financial.tradeInOwner}` : ''}${financial.tradeInDebtsAmount && financial.tradeInDebtsAmount > 0 ? `, com débitos conhecidos de ${formatCurrency(financial.tradeInDebtsAmount)} (${financial.tradeInDebtsDescription || 'não detalhados'}), a serem quitados conforme acordado entre as partes` : ', sem débitos conhecidos'}.</li>` : ''}
           ${(!financial.entryAmount && !financial.financedAmount && !financial.tradeInAmount) ? `<li><strong>Pagamento Integral à Vista:</strong> ${formatCurrency(financial.salePrice)} quitado no ato mediante transferência/PIX.</li>` : ''}
         </ul>
       </div>
@@ -427,7 +438,7 @@ export function generateTrafficResponsibilityHtml(
       <h3 class="contract-title">TERMO DE RESPONSABILIDADE CIVIL, CRIMINAL E INFRAÇÕES DE TRÂNSITO</h3>
 
       <div class="section-block">
-        <p>Por este instrumento, <strong>${buyer.name}</strong>, CPF <strong>${buyer.document || 'Não informado'}</strong>, RG: ${buyer.rg || 'Não informado'}, residente em ${buyer.address || 'Florianópolis - SC'}, declara ter recebido na presente data a posse e guarda da motocicleta:</p>
+        <p>Por este instrumento, <strong>${buyer.name}</strong>, CPF <strong>${buyer.document || 'Não informado'}</strong>, RG: ${buyer.rg || 'Não informado'}, residente em ${partyAddress(buyer)}, declara ter recebido na presente data a posse e guarda da motocicleta:</p>
         <table class="contract-table">
           <tr>
             <td><strong>Marca/Modelo:</strong> ${vehicle.brand} ${vehicle.model}</td>

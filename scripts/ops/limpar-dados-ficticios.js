@@ -20,6 +20,8 @@ const isTest = (f) => TXT.map((c) => ({ [f]: c }));
   console.log({ motos: mIds.length, clientes: cIds.length, vendas: sIds.length, lancamentos: fin, leads, tarefasDasMotos: tasks, contas });
   if (DRY) { await p.$disconnect(); return; }
   const r = await p.$transaction(async (tx) => {
+    // Contratos apontam para venda e moto: saem primeiro.
+    await tx.documentContract.deleteMany({ where: { OR: [{ motorcycleId: { in: mIds } }, { saleId: { in: sIds } }] } });
     const a = await tx.financialEntry.deleteMany({ where: { OR: [{ motorcycleId: { in: mIds } }, { customerId: { in: cIds } }, { description: { contains: 'TESTE-', mode: 'insensitive' } }] } });
     const b = await tx.sale.deleteMany({ where: { id: { in: sIds } } });
     const c = await tx.lead.deleteMany({ where: leadWhere });

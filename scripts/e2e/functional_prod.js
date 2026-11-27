@@ -93,7 +93,7 @@ async function login(role) {
     const after = await req('GET', `/api/motorcycles/${moto1}`, { cookie: A });
     check('CUS-001b', 'custo total reflete o lançamento', (after.data?.costs || []).length === costsBefore + 1, `antes=${costsBefore} depois=${(after.data?.costs || []).length}`);
 
-    const pr = await req('PATCH', `/api/motorcycles/${moto1}`, { cookie: A, body: { publicPrice: 16000 } });
+    const pr = await req('PATCH', `/api/motorcycles/${moto1}`, { cookie: A, body: { publicPrice: 16000, priceReason: 'Teste CUS-003' } });
     const after2 = await req('GET', `/api/motorcycles/${moto1}`, { cookie: A });
     check('CUS-003', 'alterar preço público não altera custo', pr.status === 200 && (after2.data?.costs || []).length === costsBefore + 1);
 
@@ -123,11 +123,12 @@ async function login(role) {
     const pubList = await req('GET', '/api/motorcycles?public=true');
     const visible = Array.isArray(pubList.data) && pubList.data.some((m) => m.id === moto1);
     check('VIT-001', 'moto DISPONIVEL sem publicação não aparece na vitrine', !visible, 'apareceu sem publicar');
-    const pub = await req('PATCH', `/api/motorcycles/${moto1}`, { cookie: A, body: { status: 'DISPONIVEL' } });
+    // Publicação na vitrine é manual (VIT-001): ADMIN/GERENTE marca isPublic.
+    const pub = await req('PATCH', `/api/motorcycles/${moto1}`, { cookie: A, body: { isPublic: true } });
     const pl2 = await req('GET', '/api/motorcycles?public=true');
     const vis2 = Array.isArray(pl2.data) && pl2.data.some((m) => m.id === moto1);
     check('VIT-002', 'publicar anúncio aparece na vitrine', pub.status === 200 && vis2, `status=${pub.status} visivel=${vis2}`);
-    const pr2 = await req('PATCH', `/api/motorcycles/${moto1}`, { cookie: A, body: { publicPrice: 15500 } });
+    const pr2 = await req('PATCH', `/api/motorcycles/${moto1}`, { cookie: A, body: { publicPrice: 15500, priceReason: 'Teste VIT-003' } });
     const pl3 = await req('GET', '/api/motorcycles?public=true');
     const item = (pl3.data || []).find((m) => m.id === moto1);
     check('VIT-003', 'alteração de preço reflete na vitrine', pr2.status === 200 && Number(item?.publicPrice) === 15500, `preco=${item?.publicPrice}`);
@@ -194,12 +195,15 @@ async function login(role) {
   check('FIN-000', 'criar título a pagar', (fe.status === 200 || fe.status === 201) && !!entryId, `status=${fe.status} ${JSON.stringify(fe.data).slice(0, 120)}`);
   if (entryId) {
     createdEntries.push(entryId);
-    const p1 = await req('PATCH', '/api/financial', { cookie: F, body: { entryId, action: 'BAIXA', paidAmount: 400, paymentDate: new Date().toISOString() } });
+    // Baixa exige conta (caixa, banco ou PIX): cria uma conta de teste.
+    const acc = await req('POST', '/api/financial/accounts', { cookie: F, body: { name: `${TAG} Caixa`, type: 'CAIXA' } });
+    const accId = acc.data?.id;
+    const p1 = await req('PATCH', '/api/financial', { cookie: F, body: { entryId, action: 'BAIXA', financialAccountId: accId, paidAmount: 400, paymentDate: new Date().toISOString() } });
     const stillOpen = p1.data?.status !== 'PAGO';
     check('FIN-002', 'baixa parcial mantém saldo em aberto', p1.status === 200 && stillOpen, `status=${p1.status} entryStatus=${p1.data?.status} paidAmount=${p1.data?.paidAmount}`);
-    const p2 = await req('PATCH', '/api/financial', { cookie: F, body: { entryId, action: 'BAIXA', paidAmount: 600, paymentDate: new Date().toISOString() } });
+    const p2 = await req('PATCH', '/api/financial', { cookie: F, body: { entryId, action: 'BAIXA', financialAccountId: accId, paidAmount: 600, paymentDate: new Date().toISOString() } });
     check('FIN-001', 'baixa do saldo restante zera o título', p2.status === 200 && p2.data?.status === 'PAGO', `status=${p2.status} entryStatus=${p2.data?.status}`);
-    const p3 = await req('PATCH', '/api/financial', { cookie: F, body: { entryId, action: 'BAIXA', paidAmount: 10 } });
+    const p3 = await req('PATCH', '/api/financial', { cookie: F, body: { entryId, action: 'BAIXA', financialAccountId: accId, paidAmount: 10 } });
     check('FIN-001b', 'título já pago não aceita nova baixa', p3.status === 400, `status=${p3.status}`);
   }
   rec('FIN-003', 'OBS', 'transferência entre contas atômica', 'não há rota de transferência na API');

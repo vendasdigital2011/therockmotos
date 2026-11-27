@@ -11,6 +11,27 @@ import { logAudit, extractClientIp } from '@/lib/audit';
 import { logError } from '@/lib/logger';
 import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
+import { maskDocument } from '@/lib/documents-br';
+import { maskTail } from '@/lib/motorcycle-rules';
+
+// Perfis que veem chassi/renavam completos e o documento do cliente.
+const SEE_VEHICLE_IDS = ['ADMIN', 'GERENTE', 'FINANCEIRO'];
+
+// Para os demais perfis: chassi e renavam mascarados também dentro do HTML já salvo
+// (um contrato gerado pelo gerente não pode expô-los ao vendedor) e documento do
+// cliente mascarado no JSON.
+function redactDocument(doc: any, canSee: boolean) {
+  const moto = doc.motorcycle || {};
+  const { chassis, renavam, ...motoPublic } = moto;
+  if (canSee) return { ...doc, motorcycle: doc.motorcycle ? motoPublic : doc.motorcycle };
+  let html: string = doc.contentHtml || '';
+  if (chassis && chassis.length >= 6) html = html.split(chassis).join(maskTail(chassis) as string);
+  if (renavam && renavam.length >= 6) html = html.split(renavam).join(maskTail(renavam, 2) as string);
+  const sale = doc.sale
+    ? { ...doc.sale, customer: doc.sale.customer ? { ...doc.sale.customer, document: maskDocument(doc.sale.customer.document) } : doc.sale.customer }
+    : doc.sale;
+  return { ...doc, contentHtml: html, motorcycle: doc.motorcycle ? motoPublic : doc.motorcycle, sale };
+}
 
 async function GET_handler(request: Request) {
   const auth = await requireUser(['ADMIN', 'GERENTE', 'VENDEDOR', 'FINANCEIRO']);
@@ -39,6 +60,8 @@ async function GET_handler(request: Request) {
             color: true,
             yearMfg: true,
             yearModel: true,
+            chassis: true,
+            renavam: true,
           },
         },
         sale: {
@@ -53,7 +76,8 @@ async function GET_handler(request: Request) {
       orderBy: { createdAt: 'desc' },
     });
 
-    return NextResponse.json({ documents });
+    const canSee = SEE_VEHICLE_IDS.includes(auth.role);
+    return NextResponse.json({ documents: documents.map((d) => redactDocument(d, canSee)) });
   } catch (error) {
     logError('Erro ao listar documentos:', error);
     return NextResponse.json({ error: 'Erro ao listar documentos' }, { status: 500 });
@@ -117,6 +141,24 @@ async function POST_handler(request: Request) {
       return NextResponse.json({ error: 'Motocicleta não localizada para geração do documento' }, { status: 400 });
     }
 
+    const canSeeVehicleIds = SEE_VEHICLE_IDS.includes(auth.role);
+
+    // COR-09: dados da moto recebida na troca (proprietário e débitos conhecidos).
+    let tradeInfo: { owner: string; debtsAmount: number; debtsDescription: string } | null = null;
+    if (saleData?.id && Number(saleData.tradeInAmount || 0) > 0) {
+      const costs = await prisma.motorcycleCost.findMany({
+        where: { description: { contains: saleData.id } },
+        include: { supplier: { select: { name: true } } },
+      });
+      const acq = costs.find((c) => c.category === 'AQUISICAO');
+      const debts = costs.filter((c) => c.category !== 'AQUISICAO');
+      tradeInfo = {
+        owner: acq?.supplier?.name || '',
+        debtsAmount: debts.reduce((t, c) => t + c.amount, 0),
+        debtsDescription: debts.map((c) => c.description.replace(/^Débitos conhecidos na troca (venda [^)]+): /, '')).join('; '),
+      };
+    }
+
     const buyer = {
       name: buyerName || customerData?.name || 'Comprador Não Informado',
       document: buyerDoc || customerData?.document || '',
@@ -124,8 +166,10 @@ async function POST_handler(request: Request) {
       phone: buyerPhone || customerData?.phone || '',
       email: buyerEmail || customerData?.email || '',
       address: buyerAddress || customerData?.address || '',
-      city: buyerCity || customerData?.city || 'Florianópolis',
-      state: buyerState || customerData?.state || 'SC',
+      neighborhood: customerData?.neighborhood || '',
+      city: buyerCity || customerData?.city || '',
+      state: buyerState || customerData?.state || '',
+      zipCode: customerData?.postalCode || '',
     };
 
     const vehicle = {
@@ -136,8 +180,9 @@ async function POST_handler(request: Request) {
       yearModel: motoData.yearModel,
       color: motoData.color,
       plate: motoData.plate,
-      renavam: motoData.renavam || '',
-      chassi: motoData.chassi || '',
+      // Renavam e chassi completos só no contrato de compra e venda e para perfis autorizados.
+      renavam: canSeeVehicleIds && type === 'CONTRATO_VENDA' ? motoData.renavam || '' : '',
+      chassi: canSeeVehicleIds && type === 'CONTRATO_VENDA' ? motoData.chassis || '' : '',
       mileage: motoData.mileage,
     };
 
@@ -149,6 +194,9 @@ async function POST_handler(request: Request) {
       tradeInAmount: Number(tradeInAmount || saleData?.tradeInAmount || 0),
       tradeInPlate: tradeInPlate || saleData?.tradeInPlate || '',
       tradeInModel: tradeInModel || saleData?.tradeInModel || '',
+      tradeInOwner: tradeInfo?.owner || '',
+      tradeInDebtsAmount: tradeInfo?.debtsAmount || 0,
+      tradeInDebtsDescription: tradeInfo?.debtsDescription || '',
       paymentType: saleData?.paymentType || 'A_VISTA',
       depositAmount: Number(depositAmount || 0),
       reservationDeadlineDays: Number(reservationDeadlineDays || 5),
@@ -210,7 +258,7 @@ async function POST_handler(request: Request) {
       ipAddress: extractClientIp(request),
     });
 
-    return NextResponse.json(doc, { status: 201 });
+    return NextResponse.json(redactDocument(doc, canSeeVehicleIds), { status: 201 });
   } catch (error: any) {
     logError('Erro ao gerar documento:', error);
     return NextResponse.json({ error: publicMessage(error, 'Erro ao gerar documento') }, { status: 500 });

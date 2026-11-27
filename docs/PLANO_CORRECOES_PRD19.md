@@ -71,6 +71,28 @@ Cada fase: código → testes automatizados → build → testes locais → comm
 - Limpar dados `TESTE-` (`scripts/ops/limpar-dados-ficticios.js`).
 - Novo PDF de reteste para os testadores.
 
+## 2.1 Andamento (27/11/2026)
+
+| Fase | Situação | Evidência |
+|---|---|---|
+| 1 — COR-01, 02, 03, 05 | Feita e commitada (`19d7089`), não publicada | `scripts/e2e/fase1_prd19_test.js` 30/30 |
+| 2 — COR-04, 06 | Feita localmente, sem commit | `scripts/e2e/fase2_prd19_test.js` 24/24 |
+| 3 — COR-07, 08, 09 | Feita localmente, sem commit | `scripts/e2e/fase3_prd19_test.js` 33/33 |
+| 3 — COR-10 | Parcial: fotos, localização, débitos pendentes e dias na lista | Anexos e município/documentos faltantes dependem de decisão (abaixo) |
+| Regressão | Autenticação 47/47, smoke 19/19, unidade 43/43 | servidor local contra o banco de produção, dados `TESTE-` apagados ao final |
+
+Defeitos achados além do relatório e corrigidos:
+- Venda: aviso de sucesso lia `data.grossProfit` (inexistente) e mostrava "Erro de conexão" com a venda gravada.
+- Venda: cliente era reaproveitado só pelo telefone, gravando a venda no cadastro de outra pessoa.
+- Pessoa: toda pessoa nova era gravada com cidade "Florianópolis/SC" sem campo na tela.
+- Contrato: chassi nunca saía (campo lido como `chassi` em vez de `chassis`); cidade/UF do comprador inventadas.
+- Documentos: resposta devolvia a moto completa (chassi/renavam) e o CPF do cliente ao vendedor.
+
+Pendente de decisão:
+- **Anexos (COR-10):** exige armazenamento de arquivos (ex.: Supabase Storage) e tabela nova de anexos.
+- **Município de emplacamento e documentos faltantes (COR-10):** exigem colunas novas na moto (migração no banco de produção).
+- **Venda cancelada:** hoje a venda é removida e a cópia fica na auditoria, porque o schema não tem status na venda e a moto só pode ter uma venda. Uma migração com `status`/`canceledAt` deixaria o histórico na própria tabela.
+
 ## 3. Decisões assumidas (confirmar)
 
 | Pergunta do relatório | Proposta |

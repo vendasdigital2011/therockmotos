@@ -5,6 +5,7 @@ import { isValidDocument, maskDocument } from '@/lib/documents-br';
 import { logError } from '@/lib/logger';
 import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
+import { composeAddress, normalizeCep, normalizeUf } from '@/lib/person-rules';
 
 // Perfis que veem o CPF/CNPJ completo. Os demais veem só os 2 últimos dígitos (LGPD).
 const SEE_FULL_DOCUMENT = ['ADMIN', 'GERENTE', 'FINANCEIRO'];
@@ -19,7 +20,9 @@ async function GET_handler(request: Request) {
     const role = searchParams.get('role'); // CLIENTE, FORNECEDOR, OFICINA, DESPACHANTE
 
     const canSeeDoc = SEE_FULL_DOCUMENT.includes(auth.role);
-    const where: any = { active: true };
+    // COR-08: arquivados ficam fora por padrão; perfis autorizados podem consultá-los.
+    const includeArchived = canSeeDoc && searchParams.get('archived') === 'true';
+    const where: any = includeArchived ? {} : { active: true };
 
     if (search) {
       where.OR = [
@@ -84,14 +87,21 @@ async function POST_handler(request: Request) {
       postalCode,
       address,
       neighborhood,
-      city = 'Florianópolis',
-      state = 'SC',
+      city,
+      state,
       notes,
     } = body;
 
     if (!name || !phone) {
       return NextResponse.json({ error: 'Nome e telefone são obrigatórios' }, { status: 400 });
     }
+
+    // COR-07: endereço completo (CEP, logradouro, número, complemento, bairro, cidade, UF).
+    const cep = normalizeCep(postalCode);
+    if (cep === 'INVALIDO') return NextResponse.json({ error: 'CEP inválido (8 dígitos).' }, { status: 400 });
+    const uf = normalizeUf(state);
+    if (uf === 'INVALIDO') return NextResponse.json({ error: 'UF inválida.' }, { status: 400 });
+    const fullAddress = body.street !== undefined ? composeAddress(body.street, body.number, body.complement) : address || null;
 
     // Detecção de duplicidades (PRD 02 Critério de aceite)
     const cleanPhone = phone.trim();
@@ -131,12 +141,13 @@ async function POST_handler(request: Request) {
         document: cleanDoc,
         phone: cleanPhone,
         email: email ? email.trim().toLowerCase() : null,
-        postalCode,
-        address,
-        neighborhood,
-        city,
-        state,
-        notes,
+        // COR-06: nada de endereço inventado; campo vazio fica nulo.
+        postalCode: cep,
+        address: fullAddress,
+        neighborhood: neighborhood || null,
+        city: city || null,
+        state: uf,
+        notes: notes || null,
       },
     });
 

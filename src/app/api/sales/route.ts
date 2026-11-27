@@ -6,13 +6,45 @@ import { autoRemoveSoldVehicleFromPortals } from '@/lib/portal-adapters';
 import { logError } from '@/lib/logger';
 import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
+import { parseTradeIn, computeSettlement } from '@/lib/sale-rules';
+import { REVIEW_STATUS, redactMotoForRole } from '@/lib/motorcycle-rules';
 
-async function GET_handler() {
+const PAYMENT_TYPES = ['A_VISTA', 'FINANCIAMENTO', 'TROCA', 'CONSIGNACAO'];
+
+/** COR-09: filtros de negociação (data, cliente, placa, vendedor, tipo). Valores inválidos são ignorados. */
+function buildSalesWhere(sp: URLSearchParams): Record<string, any> {
+  const where: Record<string, any> = {};
+  const day = (v: string | null, end = false) => {
+    if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    const d = new Date(`${v}T${end ? '23:59:59.999' : '00:00:00.000'}-03:00`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+  const from = day(sp.get('from'));
+  const to = day(sp.get('to'), true);
+  if (from || to) where.saleDate = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
+
+  const customer = sp.get('customer')?.trim().slice(0, 80);
+  if (customer) where.customer = { name: { contains: customer, mode: 'insensitive' } };
+
+  const plate = sp.get('plate')?.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  if (plate) where.motorcycle = { plate: { contains: plate } };
+
+  const sellerId = sp.get('sellerId')?.trim();
+  if (sellerId && /^[0-9a-f-]{8,40}$/i.test(sellerId)) where.sellerId = sellerId;
+
+  const type = sp.get('type');
+  if (type && PAYMENT_TYPES.includes(type)) where.paymentType = type;
+  return where;
+}
+
+async function GET_handler(request: Request) {
   const auth = await requireUser(['ADMIN', 'GERENTE', 'VENDEDOR', 'FINANCEIRO']);
   if (auth instanceof NextResponse) return auth;
 
   try {
     const sales = await prisma.sale.findMany({
+      where: buildSalesWhere(new URL(request.url).searchParams),
+      take: 500,
       include: {
         motorcycle: true,
         customer: true,
@@ -24,7 +56,7 @@ async function GET_handler() {
     });
     if (!canViewFinancialCosts(auth.role)) {
       return NextResponse.json(
-        sales.map(({ costBasis, grossProfit, ...rest }) => rest)
+        sales.map(({ costBasis, grossProfit, ...rest }) => ({ ...rest, motorcycle: redactMotoForRole(rest.motorcycle, false) }))
       );
     }
     return NextResponse.json(sales);
@@ -50,13 +82,7 @@ async function POST_handler(request: Request) {
       paymentType, // A_VISTA, FINANCIAMENTO, TROCA
       entryAmount = 0,
       financedAmount = 0,
-      tradeInAmount = 0,
-      tradeInPlate,
-      tradeInBrand = 'Honda',
-      tradeInModel,
-      tradeInYear = 2020,
-      tradeInColor = 'Preta',
-      tradeInMileage = 20000,
+      discountAmount,
       notes = '',
       sellerEmail,
     } = body;
@@ -66,6 +92,27 @@ async function POST_handler(request: Request) {
         { error: 'Moto, dados do cliente e valor de venda são obrigatórios.' },
         { status: 400 }
       );
+    }
+
+    // COR-04: dados da troca validados, sem valores inventados.
+    const parsedTrade = parseTradeIn(body);
+    if (!parsedTrade.ok) return NextResponse.json({ error: parsedTrade.error }, { status: 400 });
+    const tradeIn = parsedTrade.tradeIn;
+    const settled = computeSettlement(salePrice, tradeIn?.amount ?? 0, discountAmount);
+    if (!settled.ok) return NextResponse.json({ error: settled.error }, { status: 400 });
+    const { netPrice, tradeInValue, cashAmount } = settled.settlement;
+
+    if (tradeIn?.plate) {
+      const dupPlate = await prisma.motorcycle.findUnique({ where: { plate: tradeIn.plate } });
+      if (dupPlate) {
+        return NextResponse.json({ error: 'A placa da moto da troca já está cadastrada no estoque.' }, { status: 400 });
+      }
+    }
+    if (tradeIn?.chassis) {
+      const dupChassis = await prisma.motorcycle.findFirst({ where: { chassis: tradeIn.chassis } });
+      if (dupChassis) {
+        return NextResponse.json({ error: 'O chassi da moto da troca já está cadastrado no estoque.' }, { status: 400 });
+      }
     }
 
     // 1. Busca a moto e seus custos
@@ -81,11 +128,17 @@ async function POST_handler(request: Request) {
     if (moto.status === 'VENDIDA') {
       return NextResponse.json({ error: 'Esta moto já foi vendida anteriormente.' }, { status: 400 });
     }
+    if (moto.status === REVIEW_STATUS) {
+      return NextResponse.json({ error: 'Esta moto ainda é um pré-cadastro aguardando revisão do gerente.' }, { status: 409 });
+    }
 
     // 2. Calcula custo real e lucro bruto
     const costBasis = moto.costs.reduce((acc, c) => acc + c.amount, 0);
-    const numSalePrice = Number(salePrice);
+    const numSalePrice = netPrice; // preço já líquido de desconto
     const grossProfit = numSalePrice - costBasis;
+    const discountNote = netPrice < Number(salePrice)
+      ? `Desconto concedido: R$ ${(Number(salePrice) - netPrice).toLocaleString('pt-BR')} (preço de tabela R$ ${Number(salePrice).toLocaleString('pt-BR')}).`
+      : '';
 
     // 3. Vendedor: o próprio usuário logado. ADMIN/GERENTE podem lançar em nome de outro vendedor ativo.
     let seller = await prisma.user.findUnique({ where: { id: auth.id } });
@@ -104,9 +157,17 @@ async function POST_handler(request: Request) {
 
     // 4. Executa a transação completa
     const result = await prisma.$transaction(async (tx) => {
-      // Cria ou atualiza o cliente
+      // Cliente existente só é reaproveitado se telefone E (documento ou nome) baterem.
+      // COR-06: telefone igual não basta — evita gravar a venda no cadastro de outra pessoa.
+      const docDigits = typeof customerDocument === 'string' ? customerDocument.replace(/\D/g, '') : '';
       let customer = await tx.customer.findFirst({
-        where: { phone: customerPhone },
+        where: {
+          phone: customerPhone,
+          OR: [
+            ...(docDigits ? [{ document: customerDocument }, { document: docDigits }] : []),
+            { name: { equals: String(customerName).trim(), mode: 'insensitive' as const } },
+          ],
+        },
       });
 
       if (!customer) {
@@ -132,10 +193,10 @@ async function POST_handler(request: Request) {
           paymentType,
           entryAmount: Number(entryAmount),
           financedAmount: Number(financedAmount),
-          tradeInAmount: Number(tradeInAmount),
-          tradeInPlate: tradeInPlate ? tradeInPlate.toUpperCase().trim() : null,
-          tradeInModel: tradeInModel || null,
-          notes,
+          tradeInAmount: tradeInValue,
+          tradeInPlate: tradeIn?.plate ?? null,
+          tradeInModel: tradeIn ? `${tradeIn.brand} ${tradeIn.model} ${tradeIn.year}` : null,
+          notes: [notes, discountNote].filter(Boolean).join(' ') || null,
         },
       });
 
@@ -148,41 +209,99 @@ async function POST_handler(request: Request) {
         },
       });
 
-      // Se houver moto recebida na troca, insere automaticamente no estoque como EM_PREPARACAO
+      // COR-04: moto recebida na troca entra como pré-cadastro AGUARDANDO_REVISAO,
+      // fora da vitrine, vinculada ao proprietário e à venda (marcador da venda no custo).
       let createdTradeInMoto = null;
-      const tradeInValue = Number(tradeInAmount) > 0 ? Number(tradeInAmount) : 0;
-      if (tradeInValue > 0 && tradeInPlate && tradeInModel) {
-        const cleanPlate = tradeInPlate.toUpperCase().trim();
+      if (tradeIn) {
+        // Proprietário: o próprio comprador, salvo quando outro for informado.
+        let owner = customer;
+        if (tradeIn.ownerName && tradeIn.ownerName.toLowerCase() !== customer.name.trim().toLowerCase()) {
+          owner =
+            (tradeIn.ownerDocument
+              ? await tx.customer.findFirst({ where: { document: tradeIn.ownerDocument } })
+              : null) ??
+            (await tx.customer.create({
+              data: {
+                name: tradeIn.ownerName,
+                document: tradeIn.ownerDocument,
+                phone: '',
+                roles: 'FORNECEDOR',
+                notes: `Proprietário de moto recebida na troca (venda ${sale.id}).`,
+              },
+            }));
+        }
+
+        const costs: { category: string; description: string; amount: number; status: string; supplierId: string; createdByName: string }[] = [
+          {
+            category: 'AQUISICAO',
+            description: `Avaliação na troca da venda ${sale.id}`,
+            amount: tradeIn.amount,
+            status: 'PAGO',
+            supplierId: owner.id,
+            createdByName: auth.name,
+          },
+        ];
+        if (tradeIn.debtsAmount > 0) {
+          costs.push({
+            category: 'DOCUMENTACAO',
+            description: `Débitos conhecidos na troca (venda ${sale.id}): ${tradeIn.debtsDescription || 'não detalhados'}`,
+            amount: tradeIn.debtsAmount,
+            status: 'PREVISTO',
+            supplierId: owner.id,
+            createdByName: auth.name,
+          });
+        }
+
         createdTradeInMoto = await tx.motorcycle.create({
           data: {
             branchId: moto.branchId,
-            plate: cleanPlate,
-            brand: tradeInBrand,
-            model: tradeInModel,
-            yearMfg: Number(tradeInYear),
-            yearModel: Number(tradeInYear),
-            color: tradeInColor,
-            mileage: Number(tradeInMileage),
-            status: 'EM_PREPARACAO',
-            publicPrice: Number(tradeInAmount) * 1.25, // sugestão de preço inicial
+            plate: tradeIn.plate,
+            chassis: tradeIn.chassis,
+            brand: tradeIn.brand,
+            model: tradeIn.model,
+            yearMfg: tradeIn.year,
+            yearModel: tradeIn.year,
+            color: tradeIn.color,
+            mileage: tradeIn.mileage,
+            status: REVIEW_STATUS,
+            isPublic: false,
+            // Sugestão inicial a ser revista pelo gerente na aprovação do pré-cadastro.
+            publicPrice: Math.round(tradeIn.amount * 1.25),
             location: 'Pátio de Entrada / Trocas',
-            description: `Entrada recebida na troca pela venda da moto ${moto.brand} ${moto.model} (${moto.plate}).`,
-            costs: {
+            supplierId: owner.id,
+            description: `Recebida na troca pela venda da moto ${moto.brand} ${moto.model}${moto.plate ? ` (${moto.plate})` : ''}. Proprietário: ${owner.name}.${tradeIn.debtsAmount > 0 ? ` Débitos conhecidos: R$ ${tradeIn.debtsAmount.toLocaleString('pt-BR')} (${tradeIn.debtsDescription || 'não detalhados'}).` : ''}`,
+            costs: { create: costs },
+            statusHistory: {
               create: [
                 {
-                  category: 'AQUISICAO',
-                  description: `Valor de avaliação na troca da venda #${sale.id.slice(0, 8)}`,
-                  amount: Number(tradeInAmount),
+                  fromStatus: 'AGUARDANDO_ENTRADA',
+                  toStatus: REVIEW_STATUS,
+                  reason: `Entrada por troca na venda ${sale.id.slice(0, 8)}; aguardando revisão do gerente.`,
+                  userName: auth.name,
                 },
               ],
             },
           },
         });
+
+        if (tradeIn.debtsAmount > 0) {
+          await tx.financialEntry.create({
+            data: {
+              motorcycleId: createdTradeInMoto.id,
+              type: 'DESPESA',
+              category: 'DEBITOS_VEICULO',
+              description: `Débitos da moto recebida na troca (${tradeIn.brand} ${tradeIn.model} ${tradeIn.plate ?? 'sem placa'}): ${tradeIn.debtsDescription || 'não detalhados'}`,
+              amount: tradeIn.debtsAmount,
+              dueDate: new Date(),
+              status: 'PENDENTE',
+              customerId: owner.id,
+            },
+          });
+        }
       }
 
-      // Títulos da venda: o recebimento em dinheiro é o preço menos a troca;
-      // a moto recebida na troca vira entrada PENDENTE de mesmo valor (soma = preço).
-      const cashAmount = numSalePrice - tradeInValue;
+      // Títulos da venda: o recebimento em dinheiro é a diferença (preço líquido − troca);
+      // a moto recebida na troca vira entrada PENDENTE de mesmo valor (soma = preço líquido).
       if (cashAmount > 0) {
         await tx.financialEntry.create({
           data: {
@@ -203,7 +322,7 @@ async function POST_handler(request: Request) {
             motorcycleId: moto.id,
             type: 'RECEITA',
             category: 'VENDA_MOTO',
-            description: `Entrada pendente: moto recebida na troca (${tradeInModel || 'sem modelo'} ${tradeInPlate ? tradeInPlate.toUpperCase().trim() : 'sem placa'})`,
+            description: `Entrada pendente: moto recebida na troca (${tradeIn ? `${tradeIn.brand} ${tradeIn.model}` : 'sem modelo'} ${tradeIn?.plate ?? 'sem placa'}) · venda ${sale.id.slice(0, 8)}`,
             amount: tradeInValue,
             dueDate: new Date(),
             status: 'PENDENTE',
@@ -230,7 +349,7 @@ async function POST_handler(request: Request) {
       action: 'SALE_CREATE',
       entity: 'Sale',
       entityId: result.sale.id,
-      details: `Venda formalizada: Moto ${moto.brand} ${moto.model} (${moto.plate}) faturada por R$ ${numSalePrice.toLocaleString('pt-BR')} para o comprador ${customerName}. Margem bruta: R$ ${grossProfit.toLocaleString('pt-BR')}.`,
+      details: `Venda formalizada: Moto ${moto.brand} ${moto.model} (${moto.plate ?? 'sem placa'}) faturada por R$ ${numSalePrice.toLocaleString('pt-BR')} para o comprador ${customerName}. Margem bruta: R$ ${grossProfit.toLocaleString('pt-BR')}.${tradeIn ? ` Troca: ${tradeIn.brand} ${tradeIn.model} ${tradeIn.year} avaliada em R$ ${tradeInValue.toLocaleString('pt-BR')} (moto ${result.tradeInMoto?.id ?? '-'}); diferença em dinheiro R$ ${cashAmount.toLocaleString('pt-BR')}.` : ''}`,
       ipAddress: extractClientIp(request),
     });
 
@@ -244,11 +363,17 @@ async function POST_handler(request: Request) {
     if (!canViewFinancialCosts(auth.role)) {
       const { costBasis: _c, grossProfit: _g, ...sale } = result.sale;
       return NextResponse.json(
-        { ...result, sale, moto: { ...result.moto, costs: [] } },
+        {
+          ...result,
+          sale,
+          moto: redactMotoForRole(result.moto, false),
+          tradeInMoto: result.tradeInMoto ? redactMotoForRole(result.tradeInMoto, false) : null,
+          settlement: settled.settlement,
+        },
         { status: 201 }
       );
     }
-    return NextResponse.json(result, { status: 201 });
+    return NextResponse.json({ ...result, settlement: settled.settlement }, { status: 201 });
   } catch (error: any) {
     logError('Erro ao concretizar venda:', error);
     return NextResponse.json({ error: publicMessage(error, 'Erro ao concretizar venda') }, { status: 500 });
