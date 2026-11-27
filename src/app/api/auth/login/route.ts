@@ -3,8 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { cookies } from 'next/headers';
 import { verifyPassword, verifyDummy } from '@/lib/password';
 import { createSessionToken, sessionCookieOptions, SESSION_COOKIE } from '@/lib/session';
-import { logAudit, extractClientIp } from '@/lib/audit';
-import { reserve, release, trustedClientIp } from '@/lib/rate-limit';
+import { logAudit, extractClientIp, maskEmailForAudit } from '@/lib/audit';
+import { reserve, release, trustedClientIp, rateLimit } from '@/lib/rate-limit';
 import { logError } from '@/lib/logger';
 import { withRequest } from '@/lib/request-context';
 
@@ -54,6 +54,17 @@ async function POST_handler(request: Request) {
 
     const reservation = reserveAll(keys);
     if (!reservation.ok) {
+      // Etapa 4: bloqueio auditado uma vez por conta+IP a cada janela (quem insiste não enche a trilha).
+      if (rateLimit(`audit-block:${emailKey}@${ip}`, 1, WINDOW_MS).ok) {
+        await logAudit({
+          userId: null,
+          action: 'LOGIN_BLOCKED',
+          entity: 'User',
+          entityId: null,
+          details: `Login bloqueado por excesso de tentativas para ${maskEmailForAudit(emailKey)} (nova tentativa em ${reservation.retryAfterSec}s).`,
+          ipAddress: ip,
+        });
+      }
       return NextResponse.json(
         { error: 'Muitas tentativas de login. Aguarde alguns minutos.' },
         { status: 429, headers: { 'Retry-After': String(reservation.retryAfterSec) } }
@@ -69,7 +80,15 @@ async function POST_handler(request: Request) {
     const ok = user ? verifyPassword(password, user.passwordHash) : verifyDummy(password);
 
     if (!ok || !user) {
-      // Falha: a reserva fica contada.
+      // Falha: a reserva fica contada. A trilha guarda o motivo; a resposta continua genérica.
+      await logAudit({
+        userId: user?.id ?? null,
+        action: 'LOGIN_FAILED',
+        entity: 'User',
+        entityId: user?.id ?? null,
+        details: `Falha de login para ${maskEmailForAudit(emailKey)}: ${user ? 'senha incorreta' : 'usuário inexistente ou inativo'}.`,
+        ipAddress: ip,
+      });
       return NextResponse.json({ error: INVALID }, { status: 401 });
     }
 

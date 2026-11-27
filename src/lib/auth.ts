@@ -2,7 +2,7 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { prisma } from './prisma';
 import { SESSION_COOKIE, verifySessionToken } from './session';
-import { logError } from './logger';
+import { logError, logWarn } from './logger';
 
 export type UserRole = 'ADMIN' | 'GERENTE' | 'VENDEDOR' | 'FINANCEIRO' | 'ESTOQUE';
 
@@ -31,7 +31,12 @@ export async function getCurrentUser(): Promise<UserSession | null> {
       include: { branch: true },
     });
     // Sessão revogada (logout) ou de versão antiga: não vale mais.
-    if (!user || payload.v !== user.sessionVersion) return null;
+    if (!user || payload.v !== user.sessionVersion) {
+      // Etapa 4: assinatura válida mas sessão recusada. Vai para o log (não para a trilha),
+      // porque cada tela aberta com cookie antigo repete a chamada.
+      logWarn('Sessão rejeitada', { userId: payload.uid, reason: user ? 'sessão revogada (logout)' : 'usuário inativo ou removido' });
+      return null;
+    }
 
     return {
       id: user.id,

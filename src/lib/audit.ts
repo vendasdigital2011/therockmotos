@@ -1,47 +1,46 @@
 import { prisma } from './prisma';
 import { logError } from './logger';
+import { trustedClientIp } from './rate-limit';
+export { maskEmailForAudit } from './log-sanitize';
 
 export interface AuditLogParams {
   userId?: string | null;
-  action: string; // PRICE_CHANGE, STATUS_CHANGE, COST_ADD, COST_CANCEL, SALE_CREATE, FINANCIAL_BAIXA, FINANCIAL_CANCEL, LEAD_STAGE, LEAD_LOSS, DOCUMENT_CREATE, DOCUMENT_SIGN, LOGIN, SWITCH_USER, ACCESS_SENSITIVE
-  entity: string; // Motorcycle, MotorcycleCost, Sale, FinancialEntry, Lead, DocumentContract, User
+  action: string; // PRICE_CHANGE, STATUS_CHANGE, COST_ADD, SALE_CREATE, SALE_CANCEL, FINANCIAL_BAIXA, LOGIN, LOGIN_FAILED, LOGIN_BLOCKED, LOGOUT, WEBHOOK_ACCEPTED, WEBHOOK_REJECTED, ...
+  entity: string; // Motorcycle, MotorcycleCost, Sale, FinancialEntry, Lead, DocumentContract, User, PortalWebhook, ...
   entityId?: string | null;
   details: string;
   ipAddress?: string | null;
 }
 
+// Limite do texto de detalhe: a trilha não é lugar de payload inteiro.
+const MAX_DETAILS = 4000;
+
 /**
- * Registra um evento na trilha de auditoria e conformidade (PRD 10).
- * Execução não-bloqueante para não interromper a operação de negócio caso ocorra falha.
+ * Registra um evento na trilha de auditoria (PRD 10).
+ * Não bloqueia a operação de negócio: se o banco falhar, o evento completo vai
+ * para o log estruturado (sanitizado) com o requestId, para não se perder.
  */
 export async function logAudit(params: AuditLogParams): Promise<void> {
+  const event = {
+    userId: params.userId || null,
+    action: params.action,
+    entity: params.entity,
+    entityId: params.entityId || null,
+    details: params.details.length > MAX_DETAILS ? `${params.details.slice(0, MAX_DETAILS)}… [truncado]` : params.details,
+    ipAddress: params.ipAddress || 'unknown',
+  };
   try {
-    await prisma.auditLog.create({
-      data: {
-        userId: params.userId || null,
-        action: params.action,
-        entity: params.entity,
-        entityId: params.entityId || null,
-        details: params.details,
-        ipAddress: params.ipAddress || '127.0.0.1',
-      },
-    });
+    await prisma.auditLog.create({ data: event });
   } catch (error) {
-    logError('Falha ao registrar AuditLog:', error);
+    logError('Falha ao registrar AuditLog; evento preservado no log', error, { audit: event });
   }
 }
 
 /**
- * Helper para extrair o IP do cliente a partir da Request
+ * IP do cliente para auditoria. Usa a mesma regra do limite de tentativas
+ * (último valor de X-Forwarded-For, que é o adicionado pelo proxy da Vercel),
+ * porque o primeiro valor pode ser enviado pelo próprio cliente.
  */
 export function extractClientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) {
-    return forwarded.split(',')[0].trim();
-  }
-  const realIp = request.headers.get('x-real-ip');
-  if (realIp) {
-    return realIp.trim();
-  }
-  return '127.0.0.1';
+  return trustedClientIp(request);
 }

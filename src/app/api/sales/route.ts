@@ -362,11 +362,32 @@ async function POST_handler(request: Request) {
       ipAddress: extractClientIp(request),
     });
 
-    // PRD 11: Retirada imediata de veículo vendido dos portais integrados
+    // PRD 11: Retirada imediata de veículo vendido dos portais integrados.
+    // Etapa 6: falha não some no log. Fica na trilha, o anúncio fica com status ERROR
+    // e a manutenção de integrações tenta de novo (até 5 vezes, depois alerta crítico).
     try {
-      await autoRemoveSoldVehicleFromPortals(moto.id, seller.name);
+      const removal = await autoRemoveSoldVehicleFromPortals(moto.id, seller.name);
+      const failed = (removal as any[]).filter((r) => r && 'error' in r);
+      if (failed.length) {
+        await logAudit({
+          userId: auth.id,
+          action: 'PORTAL_UNPUBLISH_FAILED',
+          entity: 'Motorcycle',
+          entityId: moto.id,
+          details: `Retirada do anúncio da moto vendida ${moto.brand} ${moto.model} falhou em ${failed.map((f) => f.provider).join(', ')}. Nova tentativa automática agendada.`,
+          ipAddress: extractClientIp(request),
+        });
+      }
     } catch (portalErr) {
-      logError('Aviso: falha na despublicação de portais após venda:', portalErr);
+      logError('Falha na despublicação de portais após venda', portalErr, { motorcycleId: moto.id, saleId: result.sale.id });
+      await logAudit({
+        userId: auth.id,
+        action: 'PORTAL_UNPUBLISH_FAILED',
+        entity: 'Motorcycle',
+        entityId: moto.id,
+        details: `Retirada dos anúncios da moto vendida ${moto.brand} ${moto.model} não pôde ser iniciada. Nova tentativa automática agendada.`,
+        ipAddress: extractClientIp(request),
+      });
     }
 
     if (!canViewFinancialCosts(auth.role)) {

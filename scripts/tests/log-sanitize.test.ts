@@ -91,3 +91,27 @@ test('erro do Prisma: log guarda só a primeira linha, sem o payload', () => {
 test('mensagem comum não é alterada', () => {
   assert.equal(summarizeErrorMessage('Moto não encontrada', 'AppError'), 'Moto não encontrada');
 });
+
+// Etapas 4 e 8 dos logs
+import { maskPayloadForStorage, maskEmailForAudit } from '../../src/lib/log-sanitize.ts';
+
+test('payload de integração guardado mascarado (telefone, e-mail, documento, segredo)', () => {
+  const stored = maskPayloadForStorage({ name: 'Cliente', phone: '48999991234', email: 'cliente@exemplo.com', document: '52998224725', apiKey: 'segredo123' })!;
+  assert.ok(!stored.includes('48999991234'));
+  assert.ok(!stored.includes('cliente@exemplo.com'));
+  assert.ok(!stored.includes('52998224725'));
+  assert.ok(!stored.includes('segredo123'));
+  assert.ok(stored.includes('Cliente'));
+});
+
+test('payload ausente vira null e payload grande é truncado', () => {
+  assert.equal(maskPayloadForStorage(undefined), null);
+  const big = maskPayloadForStorage({ message: 'x'.repeat(20000) })!;
+  assert.ok(big.length <= 8000 + 20);
+});
+
+test('e-mail na auditoria mostra só a inicial e o domínio', () => {
+  assert.equal(maskEmailForAudit('Cassio@TheRockMotos.com.br'), 'c•••@therockmotos.com.br');
+  assert.equal(maskEmailForAudit('semarroba'), 's•••');
+  assert.equal(maskEmailForAudit(''), '(vazio)');
+});

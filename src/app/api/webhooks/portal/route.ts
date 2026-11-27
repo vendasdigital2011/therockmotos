@@ -5,6 +5,7 @@ import { verifyWebhookSignature } from '@/lib/webhook-signature';
 import { logAudit, extractClientIp } from '@/lib/audit';
 import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
+import { maybeRunIntegrationMaintenance } from '@/lib/integration-maintenance';
 
 // Webhook público de portais (OLX, Webmotors, iCarros...). Sem login: a
 // autenticidade vem da assinatura HMAC com o webhookSecret de cada provedor,
@@ -44,6 +45,17 @@ async function POST_handler(request: Request) {
 
   try {
     const result = await ingestExternalLeadFromWebhook(providerCode, body.payload);
+    // Etapa 5: webhook aceito também fica na trilha (antes só o rejeitado ficava).
+    await logAudit({
+      userId: null,
+      action: 'WEBHOOK_ACCEPTED',
+      entity: 'PortalWebhook',
+      entityId: providerCode,
+      details: `Webhook do portal ${providerCode} aceito: ${result.status === 'DEDUPLICATED' ? 'lead repetido (deduplicado)' : `lead criado no CRM ${result.crmLeadId}`}.`,
+      ipAddress: extractClientIp(request),
+    });
+    // Etapas 6 e 8: retenção de payloads e nova tentativa de retirada de anúncios (no máximo 1x/hora).
+    await maybeRunIntegrationMaintenance();
     return NextResponse.json(result);
   } catch (error: any) {
     return NextResponse.json({ error: publicMessage(error, 'Erro ao processar webhook.') }, { status: 422 });

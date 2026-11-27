@@ -1,6 +1,7 @@
 import { prisma } from './prisma';
 import { logAudit } from './audit';
 import { AppError, publicMessage } from './errors';
+import { maskPayloadForStorage } from './log-sanitize';
 
 export interface PortalValidationResult {
   isValid: boolean;
@@ -200,7 +201,7 @@ export async function syncListingToPortal(
         listingId: listing.id,
         action,
         status: 'SUCCESS',
-        requestPayload: JSON.stringify(payload),
+        requestPayload: maskPayloadForStorage(payload),
         responsePayload: JSON.stringify({
           statusCode: 200,
           externalId,
@@ -289,7 +290,14 @@ export async function ingestExternalLeadFromWebhook(providerCode: string, payloa
     throw new AppError('PROVIDER_NOT_FOUND', `Provedor ${providerCode} não cadastrado`, 404);
   }
 
-  const { externalId, motorcyclePlate, name, phone, email, message } = payload;
+  const { externalId, motorcyclePlate, name, phone, email, message } = payload ?? {};
+  const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+  const cleanEmail = typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : null;
+  const cleanExternalId = typeof externalId === 'string' && externalId.trim() ? externalId.trim() : null;
+  // Lead sem nenhum contato não serve ao CRM (e não inventamos telefone).
+  if (!cleanPhone && !cleanEmail) {
+    throw new AppError('LEAD_SEM_CONTATO', 'Lead sem telefone nem e-mail.', 422);
+  }
 
   // Busca moto vinculada se placa informada
   let motorcycle = null;
@@ -300,14 +308,14 @@ export async function ingestExternalLeadFromWebhook(providerCode: string, payloa
   }
 
   // Deduplicação: verifica se já existe lead com mesmo telefone ou externalId recente (< 24h)
+  // Só compara pelos campos presentes: um campo ausente não pode virar "qualquer lead".
+  const dedupe = [
+    ...(cleanExternalId ? [{ externalId: cleanExternalId }] : []),
+    ...(cleanPhone ? [{ phone: cleanPhone }] : []),
+    ...(cleanEmail ? [{ email: cleanEmail }] : []),
+  ];
   const existingExternal = await prisma.externalLead.findFirst({
-    where: {
-      providerId: provider.id,
-      OR: [
-        { externalId: externalId || '' },
-        { phone },
-      ],
-    },
+    where: { providerId: provider.id, OR: dedupe },
   });
 
   if (existingExternal) {
@@ -322,8 +330,8 @@ export async function ingestExternalLeadFromWebhook(providerCode: string, payloa
   const crmLead = await prisma.lead.create({
     data: {
       name: name || 'Lead Portal',
-      phone: phone || '(11) 99999-0000',
-      email: email || null,
+      phone: cleanPhone,
+      email: cleanEmail,
       message: message || `Interesse recebido via ${provider.name}`,
       source: provider.name,
       stage: 'NOVO',
@@ -347,12 +355,13 @@ export async function ingestExternalLeadFromWebhook(providerCode: string, payloa
     data: {
       providerId: provider.id,
       motorcycleId: motorcycle?.id || null,
-      externalId: externalId || `EXT-${Date.now()}`,
+      externalId: cleanExternalId || `EXT-${Date.now()}`,
       name: name || 'Lead Portal',
-      phone: phone || '(11) 99999-0000',
-      email: email || null,
+      phone: cleanPhone,
+      email: cleanEmail,
       message: message || '',
-      rawPayload: JSON.stringify(payload),
+      // Etapa 8: payload guardado já mascarado (telefone, e-mail, documento).
+      rawPayload: maskPayloadForStorage(payload),
       ingestedToCrm: true,
       internalLeadId: crmLead.id,
     },
@@ -368,6 +377,17 @@ export async function ingestExternalLeadFromWebhook(providerCode: string, payloa
       entity: 'Lead',
       entityId: crmLead.id,
       actionUrl: '/admin?tab=crm',
+    },
+  });
+
+  // Etapa 5: entrada do webhook no histórico de sincronização do provedor.
+  await prisma.syncLog.create({
+    data: {
+      providerId: provider.id,
+      action: 'WEBHOOK_LEAD',
+      status: 'SUCCESS',
+      requestPayload: maskPayloadForStorage(payload),
+      responsePayload: JSON.stringify({ crmLeadId: crmLead.id, externalLeadId: externalLead.id }),
     },
   });
 

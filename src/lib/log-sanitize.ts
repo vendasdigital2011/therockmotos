@@ -110,3 +110,24 @@ export function summarizeErrorMessage(message: string, name?: string): string {
   const firstLine = message.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? 'Erro de banco de dados';
   return firstLine;
 }
+
+const MAX_STORED_PAYLOAD = 8000;
+
+/**
+ * Payload de integração para guardar no banco (etapa 8 dos logs): mesma
+ * sanitização dos logs (telefone, e-mail, documento, endereço e segredos
+ * mascarados) e tamanho limitado.
+ */
+export function maskPayloadForStorage(payload: unknown): string | null {
+  if (payload === undefined || payload === null) return null;
+  const json = JSON.stringify(sanitizeForLog(payload));
+  return json.length > MAX_STORED_PAYLOAD ? `${json.slice(0, MAX_STORED_PAYLOAD)}…[truncado]` : json;
+}
+
+/** E-mail para a trilha de auditoria sem expor o endereço completo: a•••@dominio.com */
+export function maskEmailForAudit(email: string): string {
+  const e = String(email || '').trim().toLowerCase().slice(0, 120);
+  const at = e.indexOf('@');
+  if (at <= 0) return e ? `${e[0]}•••` : '(vazio)';
+  return `${e[0]}•••${e.slice(at)}`;
+}

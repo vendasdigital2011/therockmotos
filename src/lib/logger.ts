@@ -35,6 +35,16 @@ export function logError(message: string, error?: unknown, context: Record<strin
   base.error({ ...context, error: toLogError(error) }, message);
 }
 
+// Aviso: situação anormal sem erro técnico (ex.: sessão revogada usada de novo).
+export function logWarn(message: string, context: Record<string, unknown> = {}): void {
+  base.warn(context, message);
+}
+
+// Informação operacional (ex.: tarefa de manutenção concluída).
+export function logInfo(message: string, context: Record<string, unknown> = {}): void {
+  base.info(context, message);
+}
+
 // Converte o erro em objeto simples já sanitizado. Assim o serializador padrão do Pino
 // não vê o Error original (e não inclui a pilha em produção).
 function toLogError(error: unknown): unknown {
