@@ -289,14 +289,29 @@ async function PATCH_handler(request: Request) {
           { status: 400 }
         );
       }
-      const totalPaid = alreadyPaid + finalPaidAmount;
+      const totalPaid = Math.round((alreadyPaid + finalPaidAmount) * 100) / 100;
       const settled = totalPaid >= Number(entry.amount) - CENT;
+      const remainingAfter = Math.max(0, Math.round((Number(entry.amount) - totalPaid) * 100) / 100);
       const targetAccountId = financialAccountId || entry.financialAccountId;
 
-      // Executar baixa atômica atualizando o título e o saldo da conta financeira
+      // COR-05: a baixa movimenta dinheiro, então exige conta (caixa, banco ou PIX) ativa.
+      if (!targetAccountId) {
+        return NextResponse.json(
+          { error: 'Selecione a conta (caixa, banco ou PIX) que recebeu ou pagou o valor. Se não houver nenhuma, cadastre a primeira conta.', code: 'ACCOUNT_REQUIRED' },
+          { status: 400 }
+        );
+      }
+      const account = await prisma.financialAccount.findFirst({ where: { id: targetAccountId, active: true } });
+      if (!account) {
+        return NextResponse.json({ error: 'Conta financeira não encontrada ou inativa.' }, { status: 400 });
+      }
+
+      // Executar baixa atômica atualizando o título e o saldo da conta financeira.
+      // Trava otimista: só grava se o valor pago ainda for o lido acima. Duplo clique,
+      // reenvio ou duas abas ao mesmo tempo não somam a mesma baixa duas vezes.
       const result = await prisma.$transaction(async (tx) => {
-        const updatedEntry = await tx.financialEntry.update({
-          where: { id: entryId },
+        const guarded = await tx.financialEntry.updateMany({
+          where: { id: entryId, status: 'PENDENTE', paidAmount: entry.paidAmount },
           data: {
             status: settled ? 'PAGO' : 'PENDENTE',
             paidAmount: totalPaid,
@@ -304,30 +319,34 @@ async function PATCH_handler(request: Request) {
             financialAccountId: targetAccountId,
           },
         });
+        if (guarded.count !== 1) return null;
 
-        if (targetAccountId) {
-          const delta = entry.type === 'RECEITA' ? finalPaidAmount : -finalPaidAmount;
-          await tx.financialAccount.update({
-            where: { id: targetAccountId },
-            data: {
-              currentBalance: { increment: delta },
-            },
-          });
-        }
+        const delta = entry.type === 'RECEITA' ? finalPaidAmount : -finalPaidAmount;
+        await tx.financialAccount.update({
+          where: { id: targetAccountId },
+          data: { currentBalance: { increment: delta } },
+        });
 
-        return updatedEntry;
+        return tx.financialEntry.findUnique({ where: { id: entryId } });
       });
+
+      if (!result) {
+        return NextResponse.json(
+          { error: 'Este título foi alterado por outra operação. Atualize a tela e confira o saldo antes de tentar de novo.', code: 'CONFLICT' },
+          { status: 409 }
+        );
+      }
 
       await logAudit({
         userId: auth.id,
         action: 'FINANCIAL_BAIXA',
         entity: 'FinancialEntry',
         entityId: entry.id,
-        details: `Baixa/liquidação financeira efetuada no título "${entry.description}" no valor de R$ ${finalPaidAmount.toLocaleString('pt-BR')}.`,
+        details: `${settled ? 'Liquidação' : 'Baixa parcial'} no título "${entry.description}": pago agora R$ ${finalPaidAmount.toLocaleString('pt-BR')}, total pago R$ ${totalPaid.toLocaleString('pt-BR')}, saldo em aberto R$ ${remainingAfter.toLocaleString('pt-BR')}, conta "${account.name}".`,
         ipAddress: extractClientIp(request),
       });
 
-      return NextResponse.json(result);
+      return NextResponse.json({ ...result, settled, remaining: remainingAfter });
     }
 
     if (action === 'CANCELAR') {

@@ -5,6 +5,7 @@ import { logAudit, extractClientIp } from '@/lib/audit';
 import { logError } from '@/lib/logger';
 import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
+import { REVIEW_STATUS, isManager, parsePublicPrice, redactMotoForRole } from '@/lib/motorcycle-rules';
 
 async function GET_handler(
   request: Request,
@@ -45,10 +46,7 @@ async function GET_handler(
       return NextResponse.json({ error: 'Moto não encontrada' }, { status: 404 });
     }
 
-    if (!canViewFinancialCosts(auth.role)) {
-      return NextResponse.json({ ...moto, costs: [] });
-    }
-    return NextResponse.json(moto);
+    return NextResponse.json(redactMotoForRole(moto, canViewFinancialCosts(auth.role)));
   } catch (error) {
     logError('Erro ao buscar moto:', error);
     return NextResponse.json({ error: 'Erro ao buscar moto' }, { status: 500 });
@@ -92,6 +90,7 @@ async function PATCH_handler(
       status,
       statusReason,
       publicPrice,
+      priceReason,
       mileage,
       location,
       condition,
@@ -103,6 +102,33 @@ async function PATCH_handler(
       fipeRefMonth,
       features,
     } = body;
+
+    // COR-02: tirar uma moto de AGUARDANDO_REVISAO é aprovar o pré-cadastro — só ADMIN/GERENTE.
+    const leavingReview = currentMoto.status === REVIEW_STATUS && status && status !== REVIEW_STATUS;
+    if (leavingReview && !isManager(auth.role)) {
+      return NextResponse.json({ error: 'Somente administrador ou gerente aprova o pré-cadastro da moto.' }, { status: 403 });
+    }
+    // Moto em revisão não vai para a vitrine antes de ser aprovada.
+    const statusAfter = status || currentMoto.status;
+    if (isPublic === true && statusAfter === REVIEW_STATUS) {
+      return NextResponse.json({ error: 'Aprove o pré-cadastro antes de publicar a moto na vitrine.' }, { status: 409 });
+    }
+
+    // COR-03: preço público só por ADMIN/GERENTE, validado e com motivo.
+    let newPrice: number | undefined;
+    if (publicPrice !== undefined) {
+      if (!isManager(auth.role)) {
+        return NextResponse.json({ error: 'Somente administrador ou gerente altera o preço público.' }, { status: 403 });
+      }
+      const parsed = parsePublicPrice(publicPrice);
+      if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+      if (parsed.price !== currentMoto.publicPrice) {
+        if (typeof priceReason !== 'string' || priceReason.trim().length < 3) {
+          return NextResponse.json({ error: 'Informe o motivo da alteração de preço.' }, { status: 400 });
+        }
+        newPrice = parsed.price;
+      }
+    }
 
     // Se o status mudou, registrar no histórico imutável (PRD 03)
     if (status && status !== currentMoto.status) {
@@ -118,7 +144,7 @@ async function PATCH_handler(
 
       await logAudit({
         userId: auth.id,
-        action: 'STATUS_CHANGE',
+        action: leavingReview ? 'MOTO_APROVADA' : 'STATUS_CHANGE',
         entity: 'Motorcycle',
         entityId: id,
         details: `Status da moto ${currentMoto.brand} ${currentMoto.model} (${currentMoto.plate}) alterado de ${currentMoto.status} para ${status}. Motivo: "${statusReason || 'Não especificado'}" por ${userName || 'Usuário'}.`,
@@ -127,13 +153,23 @@ async function PATCH_handler(
     }
 
     // Se o preço de venda mudou, auditar (PRD 10)
-    if (publicPrice !== undefined && Number(publicPrice) !== currentMoto.publicPrice) {
+    if (newPrice !== undefined) {
+      // Histórico de preço na ficha da moto (antes/depois, quem e por quê).
+      await prisma.motorcycleStatusHistory.create({
+        data: {
+          motorcycleId: id,
+          fromStatus: currentMoto.status,
+          toStatus: status || currentMoto.status,
+          reason: `Preço público: R$ ${currentMoto.publicPrice.toLocaleString('pt-BR')} → R$ ${newPrice.toLocaleString('pt-BR')}. Motivo: ${String(priceReason).trim().slice(0, 300)}`,
+          userName: userName || 'Gestor',
+        },
+      });
       await logAudit({
         userId: auth.id,
         action: 'PRICE_CHANGE',
         entity: 'Motorcycle',
         entityId: id,
-        details: `Preço público de venda da moto ${currentMoto.brand} ${currentMoto.model} (${currentMoto.plate}) alterado de R$ ${currentMoto.publicPrice.toLocaleString('pt-BR')} para R$ ${Number(publicPrice).toLocaleString('pt-BR')} por ${userName || 'Gestor'}.`,
+        details: `Preço público de venda da moto ${currentMoto.brand} ${currentMoto.model} (${currentMoto.plate ?? 'sem placa'}) alterado de R$ ${currentMoto.publicPrice.toLocaleString('pt-BR')} para R$ ${newPrice.toLocaleString('pt-BR')} por ${userName || 'Gestor'}. Motivo: "${String(priceReason).trim().slice(0, 300)}".`,
         ipAddress: extractClientIp(request),
       });
     }
@@ -153,7 +189,7 @@ async function PATCH_handler(
       where: { id },
       data: {
         status: status || undefined,
-        publicPrice: publicPrice !== undefined ? Number(publicPrice) : undefined,
+        publicPrice: newPrice,
         mileage: mileage !== undefined ? Number(mileage) : undefined,
         location: location || undefined,
         condition: condition || undefined,
@@ -173,10 +209,7 @@ async function PATCH_handler(
       },
     });
 
-    if (!canViewFinancialCosts(auth.role)) {
-      return NextResponse.json({ ...updated, costs: [] });
-    }
-    return NextResponse.json(updated);
+    return NextResponse.json(redactMotoForRole(updated, canViewFinancialCosts(auth.role)));
   } catch (error: any) {
     logError('Erro ao atualizar moto:', error);
     return NextResponse.json({ error: publicMessage(error, 'Erro ao atualizar moto') }, { status: 500 });

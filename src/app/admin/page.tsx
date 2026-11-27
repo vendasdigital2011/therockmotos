@@ -372,6 +372,11 @@ export default function AdminPage() {
   const [newLocation, setNewLocation] = useState('Showroom');
   const [newAcqCost, setNewAcqCost] = useState(28000);
   const [newSupplierId, setNewSupplierId] = useState('');
+  // COR-03: edição de preço público (ADMIN/GERENTE), com motivo obrigatório.
+  const [priceEditOpen, setPriceEditOpen] = useState(false);
+  const [priceEditValue, setPriceEditValue] = useState('');
+  const [priceEditReason, setPriceEditReason] = useState('');
+  const [savingPrice, setSavingPrice] = useState(false);
   const [newFeatures, setNewFeatures] = useState<string[]>(['Freios ABS', 'Partida Elétrica']);
   const [savingMoto, setSavingMoto] = useState(false);
 
@@ -470,6 +475,10 @@ export default function AdminPage() {
   const [baixaPaidAmount, setBaixaPaidAmount] = useState(0);
   const [baixaDate, setBaixaDate] = useState('');
   const [savingBaixa, setSavingBaixa] = useState(false);
+  // COR-05: cadastro guiado da primeira conta financeira (caixa, banco ou PIX).
+  const [newAccountName, setNewAccountName] = useState('');
+  const [newAccountType, setNewAccountType] = useState<'CAIXA' | 'BANCO' | 'PIX'>('CAIXA');
+  const [savingAccount, setSavingAccount] = useState(false);
 
   // Estados CRM Avançado & Atendimento (PRD 08)
   const [crmViewMode, setCrmViewMode] = useState<'kanban' | 'lista'>('kanban');
@@ -578,7 +587,8 @@ export default function AdminPage() {
       ]);
 
       if (resAuth.status === 401) {
-        window.location.href = '/login';
+        // replace: a tela protegida não fica no histórico do navegador.
+        window.location.replace('/login');
         return;
       }
 
@@ -639,6 +649,43 @@ export default function AdminPage() {
     loadData();
     loadAuditLogs();
     loadSystemAlerts();
+  }, []);
+
+  // COR-01: revalida a sessão quando a página volta do cache do navegador
+  // (botão Voltar), quando a aba volta a ficar visível ou recebe foco. Sessão
+  // revogada (logout em qualquer aba) leva direto ao login, sem mostrar dados.
+  useEffect(() => {
+    let checking = false;
+    const revalidate = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const res = await fetch('/api/auth/me', { cache: 'no-store' });
+        if (res.status === 401) window.location.replace('/login');
+      } catch {
+        // Sem rede: as próprias APIs continuam exigindo sessão válida.
+      } finally {
+        checking = false;
+      }
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        // Página restaurada do bfcache: descarta a cópia e recarrega do servidor.
+        document.body.style.visibility = 'hidden';
+        window.location.reload();
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') revalidate();
+    };
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('focus', revalidate);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('focus', revalidate);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   useEffect(() => {
@@ -1041,9 +1088,11 @@ export default function AdminPage() {
 
   const handleLogout = async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      await fetch('/api/auth/logout', { method: 'POST', cache: 'no-store' });
     } finally {
-      window.location.href = '/login';
+      // Limpa a tela antes de sair e troca a entrada do histórico (Voltar não reabre o painel).
+      document.body.style.visibility = 'hidden';
+      window.location.replace('/login');
     }
   };
 
@@ -1067,7 +1116,19 @@ export default function AdminPage() {
   // Cadastro de Nova Moto (PRD 03)
   const handleCreateMoto = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPlate || !newModel) return;
+    // Placa é opcional (pré-cadastro). Campos mínimos são conferidos aqui e no servidor.
+    const faltando = [
+      !newBrand && 'marca',
+      !newModel && 'modelo',
+      !newYearMfg && 'ano de fabricação',
+      !newYearModel && 'ano do modelo',
+      !newColor && 'cor',
+      !(Number(newPublicPrice) > 0) && 'preço público',
+    ].filter(Boolean);
+    if (faltando.length) {
+      alert(`Preencha: ${faltando.join(', ')}.`);
+      return;
+    }
 
     setSavingMoto(true);
     try {
@@ -1091,15 +1152,20 @@ export default function AdminPage() {
           fipeValue: newFipeValue,
           fipeCode: newFipeCode,
           location: newLocation,
-          acquisitionCost: newAcqCost,
-          supplierId: newSupplierId || null,
+          acquisitionCost: canViewCosts ? newAcqCost : undefined,
+          supplierId: canViewCosts ? newSupplierId || null : null,
           features: newFeatures,
           status: 'DISPONIVEL',
         }),
       });
 
       if (res.ok) {
-        showToast(`Moto ${newBrand} ${newModel} cadastrada com sucesso!`);
+        const created = await res.json().catch(() => null);
+        showToast(
+          created?.status === 'AGUARDANDO_REVISAO'
+            ? `Pré-cadastro de ${newBrand} ${newModel} enviado para revisão do gerente.`
+            : `Moto ${newBrand} ${newModel} cadastrada com sucesso!`
+        );
         setShowModalMoto(false);
         setNewModel('');
         setNewPlate('');
@@ -1440,7 +1506,9 @@ export default function AdminPage() {
 
   const handleOpenBaixa = (entry: any) => {
     setBaixaEntry(entry);
-    setBaixaPaidAmount(entry.amount);
+    // Sugere o saldo em aberto (não o valor total) para permitir baixa parcial correta.
+    const saldo = Math.max(0, Math.round((Number(entry.amount) - Number(entry.paidAmount ?? 0)) * 100) / 100);
+    setBaixaPaidAmount(saldo);
     setBaixaAccountId(entry.financialAccountId || (financialAccounts[0]?.id || ''));
     setBaixaDate(new Date().toISOString().split('T')[0]);
     setShowModalBaixa(true);
@@ -1448,7 +1516,20 @@ export default function AdminPage() {
 
   const handleExecuteBaixa = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!baixaEntry) return;
+    if (!baixaEntry || savingBaixa) return;
+    const saldoAberto = Math.round((Number(baixaEntry.amount) - Number(baixaEntry.paidAmount ?? 0)) * 100) / 100;
+    if (!baixaAccountId) {
+      alert('Selecione a conta que recebeu ou pagou o valor (ou cadastre a primeira conta acima).');
+      return;
+    }
+    if (!(Number(baixaPaidAmount) > 0)) {
+      alert('Informe um valor maior que zero.');
+      return;
+    }
+    if (Number(baixaPaidAmount) > saldoAberto + 0.005) {
+      alert(`O valor não pode passar do saldo em aberto (R$ ${saldoAberto.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}).`);
+      return;
+    }
 
     setSavingBaixa(true);
     try {
@@ -1465,7 +1546,12 @@ export default function AdminPage() {
       });
 
       if (res.ok) {
-        showToast(`Baixa realizada! Título liquidado com sucesso.`);
+        const data = await res.json().catch(() => ({}));
+        showToast(
+          data.settled
+            ? 'Título liquidado: valor total recebido.'
+            : `Baixa parcial registrada. Em aberto: R$ ${Number(data.remaining ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`
+        );
         setShowModalBaixa(false);
         setBaixaEntry(null);
         loadFinancialData();
@@ -2801,6 +2887,7 @@ export default function AdminPage() {
                     className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 outline-none cursor-pointer"
                   >
                     <option value="ALL">Todas as situações</option>
+                    <option value="AGUARDANDO_REVISAO">Aguardando revisão</option>
                     <option value="DISPONIVEL">Disponível</option>
                     <option value="EM_PREPARACAO">Em Preparação (Oficina)</option>
                     <option value="RESERVADA">Reservada</option>
@@ -2911,6 +2998,11 @@ export default function AdminPage() {
                                     Oficina / Prep
                                   </span>
                                 )}
+                                {m.status === 'AGUARDANDO_REVISAO' && (
+                                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                    Aguardando revisão
+                                  </span>
+                                )}
                                 {m.status === 'RESERVADA' && (
                                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
                                     Reservada
@@ -2999,8 +3091,13 @@ export default function AdminPage() {
 
                     <div className="flex items-center gap-3 mt-1.5 flex-wrap text-xs text-slate-500 font-medium">
                       <span className="font-mono font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded">
-                        PLACA: {selectedMoto.plate}
+                        PLACA: {selectedMoto.plate || 'sem placa'}
                       </span>
+                      {selectedMoto.status === 'AGUARDANDO_REVISAO' && (
+                        <span className="font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                          Pré-cadastro aguardando revisão
+                        </span>
+                      )}
                       <span>Ano: <b>{selectedMoto.yearMfg}/{selectedMoto.yearModel}</b></span>
                       <span>Km: <b>{selectedMoto.mileage.toLocaleString('pt-BR')} km</b></span>
                       {selectedMoto.displacement && <span>Cilindrada: <b>{selectedMoto.displacement} cc</b></span>}
@@ -3020,7 +3117,45 @@ export default function AdminPage() {
                   >
                     Alterar Situação
                   </button>
+                  {(currentUser?.role === 'ADMIN' || currentUser?.role === 'GERENTE') &&
+                    selectedMoto.status === 'AGUARDANDO_REVISAO' && (
+                    <button
+                      onClick={async () => {
+                        if (!confirm(`Aprovar o pré-cadastro de ${selectedMoto.brand} ${selectedMoto.model} e liberar para o estoque?`)) return;
+                        const res = await fetch(`/api/motorcycles/${selectedMoto.id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            status: 'DISPONIVEL',
+                            statusReason: `Pré-cadastro aprovado por ${currentUser?.name || 'gestor'}.`,
+                          }),
+                        });
+                        if (res.ok) {
+                          showToast('Pré-cadastro aprovado. Moto disponível no estoque.');
+                          loadData();
+                        } else {
+                          const err = await res.json().catch(() => ({}));
+                          alert(err.error || 'Não foi possível aprovar o pré-cadastro.');
+                        }
+                      }}
+                      className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                    >
+                      Aprovar cadastro
+                    </button>
+                  )}
                   {(currentUser?.role === 'ADMIN' || currentUser?.role === 'GERENTE') && (
+                    <button
+                      onClick={() => {
+                        setPriceEditValue(String(selectedMoto.publicPrice ?? ''));
+                        setPriceEditReason('');
+                        setPriceEditOpen(true);
+                      }}
+                      className="px-3.5 py-2 bg-purple-100 hover:bg-purple-200 text-purple-800 text-xs font-bold rounded-xl transition cursor-pointer"
+                    >
+                      Alterar preço
+                    </button>
+                  )}
+                  {(currentUser?.role === 'ADMIN' || currentUser?.role === 'GERENTE') && selectedMoto.status !== 'AGUARDANDO_REVISAO' && (
                     <button
                       onClick={async () => {
                         const next = !selectedMoto.isPublic;
@@ -3052,6 +3187,76 @@ export default function AdminPage() {
                   )}
                 </div>
               </div>
+
+              {priceEditOpen && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const value = Number(String(priceEditValue).replace(',', '.'));
+                    if (!(value > 0)) { alert('Informe um preço maior que zero.'); return; }
+                    if (priceEditReason.trim().length < 3) { alert('Informe o motivo da alteração.'); return; }
+                    setSavingPrice(true);
+                    try {
+                      const res = await fetch(`/api/motorcycles/${selectedMoto.id}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ publicPrice: value, priceReason: priceEditReason.trim() }),
+                      });
+                      if (res.ok) {
+                        showToast(`Preço alterado para R$ ${value.toLocaleString('pt-BR')}.`);
+                        setPriceEditOpen(false);
+                        loadData();
+                      } else {
+                        const err = await res.json().catch(() => ({}));
+                        alert(err.error || 'Não foi possível alterar o preço.');
+                      }
+                    } finally {
+                      setSavingPrice(false);
+                    }
+                  }}
+                  className="mt-3 p-3 bg-purple-50 border border-purple-200 rounded-xl grid grid-cols-1 sm:grid-cols-[160px_1fr_auto_auto] gap-2 items-end"
+                >
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Novo preço público (R$)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="0.01"
+                      required
+                      autoComplete="off"
+                      value={priceEditValue}
+                      onChange={(e) => setPriceEditValue(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono font-bold bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Motivo *</label>
+                    <input
+                      type="text"
+                      required
+                      autoComplete="off"
+                      placeholder="Ex.: ajuste à tabela FIPE"
+                      value={priceEditReason}
+                      onChange={(e) => setPriceEditReason(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingPrice}
+                    className="px-3.5 py-2 bg-purple-700 hover:bg-purple-800 disabled:opacity-50 text-white text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    {savingPrice ? 'Salvando...' : 'Salvar preço'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPriceEditOpen(false)}
+                    className="px-3.5 py-2 bg-white border border-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </form>
+              )}
 
               {/* Régua Horizontal de Sub-Abas (Padrão Altimus 04_veiculo_novo_cadastro.png) */}
               <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-slate-200 text-xs font-bold no-scrollbar">
@@ -6120,10 +6325,9 @@ export default function AdminPage() {
 
               <div className="grid grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Placa *</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Placa (opcional)</label>
                   <input
                     type="text"
-                    required
                     placeholder="BRA2E19"
                     value={newPlate}
                     onChange={(e) => setNewPlate(e.target.value)}
@@ -6222,6 +6426,7 @@ export default function AdminPage() {
                     />
                   </div>
 
+                  {canViewCosts && (
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">Origem / Fornecedor</label>
                     <select
@@ -6237,9 +6442,11 @@ export default function AdminPage() {
                       ))}
                     </select>
                   </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+                  {canViewCosts ? (
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
                       Custo de Aquisição (R$) *
@@ -6252,6 +6459,11 @@ export default function AdminPage() {
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono font-bold bg-white"
                     />
                   </div>
+                  ) : (
+                  <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2 self-end">
+                    Pré-cadastro: a moto fica <b>aguardando revisão</b> do gerente antes de ir para o estoque e a vitrine.
+                  </div>
+                  )}
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -7420,11 +7632,72 @@ export default function AdminPage() {
                 <span className="text-slate-500 block mt-1">
                   Vencimento original: <b>{new Date(baixaEntry.dueDate).toLocaleDateString('pt-BR')}</b>
                 </span>
+                <div className="grid grid-cols-3 gap-2 mt-2 text-[11px]">
+                  <span>Valor: <b>R$ {Number(baixaEntry.amount).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</b></span>
+                  <span>Já pago: <b>R$ {Number(baixaEntry.paidAmount ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</b></span>
+                  <span>Em aberto: <b className="text-purple-700">R$ {Math.max(0, Number(baixaEntry.amount) - Number(baixaEntry.paidAmount ?? 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</b></span>
+                </div>
               </div>
+
+              {financialAccounts.length === 0 && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
+                  <p className="text-xs text-amber-900">
+                    <b>Nenhuma conta cadastrada.</b> Para registrar o pagamento, cadastre onde o dinheiro entra ou sai: caixa da loja, conta bancária ou chave PIX.
+                  </p>
+                  <div className="grid grid-cols-[1fr_110px] gap-2">
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      placeholder="Nome da conta (ex.: Caixa da loja)"
+                      value={newAccountName}
+                      onChange={(e) => setNewAccountName(e.target.value)}
+                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                    />
+                    <select
+                      value={newAccountType}
+                      onChange={(e) => setNewAccountType(e.target.value as 'CAIXA' | 'BANCO' | 'PIX')}
+                      className="px-2 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                    >
+                      <option value="CAIXA">Caixa</option>
+                      <option value="BANCO">Banco</option>
+                      <option value="PIX">PIX</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingAccount}
+                    onClick={async () => {
+                      if (newAccountName.trim().length < 2) { alert('Informe o nome da conta.'); return; }
+                      setSavingAccount(true);
+                      try {
+                        const res = await fetch('/api/financial/accounts', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ name: newAccountName.trim(), type: newAccountType }),
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (res.ok) {
+                          setFinancialAccounts((prev: any[]) => [...prev, data]);
+                          setBaixaAccountId(data.id);
+                          setNewAccountName('');
+                          showToast(`Conta "${data.name}" cadastrada.`);
+                        } else {
+                          alert(data.error || 'Não foi possível cadastrar a conta.');
+                        }
+                      } finally {
+                        setSavingAccount(false);
+                      }
+                    }}
+                    className="px-3 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    {savingAccount ? 'Cadastrando...' : 'Cadastrar conta'}
+                  </button>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Conta Bancária de {baixaEntry.type === 'RECEITA' ? 'Entrada' : 'Saída'} *
+                  Conta de {baixaEntry.type === 'RECEITA' ? 'entrada' : 'saída'} (caixa, banco ou PIX) *
                 </label>
                 <select
                   required
@@ -7443,11 +7716,13 @@ export default function AdminPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Valor Liquidado (R$) *</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Valor pago agora (R$) *</label>
                   <input
                     type="number"
                     step="0.01"
+                    min="0.01"
                     required
+                    autoComplete="off"
                     value={baixaPaidAmount}
                     onChange={(e) => setBaixaPaidAmount(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono font-bold text-slate-900"

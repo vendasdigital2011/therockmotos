@@ -10,6 +10,17 @@ import { REQUEST_ID_HEADER, resolveRequestId } from './lib/request-context';
 //
 // Também cria o requestId de cada chamada de API (ou aceita o enviado pelo cliente,
 // se for válido) e o repassa à rota e à resposta.
+// Telas e respostas protegidas nunca podem ficar em cache (navegador, bfcache ou
+// proxy intermediário): depois do logout, o botão Voltar não pode reexibir dados.
+const NO_STORE = 'no-store, no-cache, must-revalidate, private, max-age=0';
+
+function noStore(response: NextResponse) {
+  response.headers.set('Cache-Control', NO_STORE);
+  response.headers.set('Pragma', 'no-cache');
+  response.headers.set('Expires', '0');
+  return response;
+}
+
 export function proxy(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith('/api/')) {
     const requestId = resolveRequestId(request.headers.get(REQUEST_ID_HEADER));
@@ -17,18 +28,18 @@ export function proxy(request: NextRequest) {
     headers.set(REQUEST_ID_HEADER, requestId);
     const response = NextResponse.next({ request: { headers } });
     response.headers.set(REQUEST_ID_HEADER, requestId);
-    return response;
+    return noStore(response);
   }
 
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   if (verifySessionToken(token)) {
-    return NextResponse.next();
+    return noStore(NextResponse.next());
   }
 
   const loginUrl = new URL('/login', request.url);
   const response = NextResponse.redirect(loginUrl);
   if (token) response.cookies.delete(SESSION_COOKIE);
-  return response;
+  return noStore(response);
 }
 
 export const config = {

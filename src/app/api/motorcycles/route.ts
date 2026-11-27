@@ -1,9 +1,17 @@
 import { NextResponse } from 'next/server';
-import { requireUser, canViewFinancialCosts } from '@/lib/auth';
+import { requireUser, canViewFinancialCosts, type UserRole } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { logError } from '@/lib/logger';
 import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
+import { logAudit, extractClientIp } from '@/lib/audit';
+
+import { REVIEW_STATUS, parsePublicPrice, redactMotoForRole } from '@/lib/motorcycle-rules';
+
+// COR-02: perfis que podem cadastrar moto. VENDEDOR faz pré-cadastro, que fica
+// AGUARDANDO_REVISAO até ADMIN/GERENTE aprovar (fora da vitrine nesse meio tempo).
+const CAN_CREATE: UserRole[] = ['ADMIN', 'GERENTE', 'ESTOQUE', 'VENDEDOR'];
+const INITIAL_STATUSES = ['DISPONIVEL', 'EM_PREPARACAO', 'AVALIACAO', REVIEW_STATUS];
 
 async function GET_handler(request: Request) {
   try {
@@ -76,10 +84,8 @@ async function GET_handler(request: Request) {
       orderBy: { entryDate: 'desc' },
     });
 
-    if (!canViewFinancialCosts(auth.role)) {
-      return NextResponse.json(motorcycles.map((m) => ({ ...m, costs: [] })));
-    }
-    return NextResponse.json(motorcycles);
+    const canViewCosts = canViewFinancialCosts(auth.role);
+    return NextResponse.json(motorcycles.map((m) => redactMotoForRole(m, canViewCosts)));
   } catch (error) {
     logError('Erro ao listar motos:', error);
     return NextResponse.json({ error: 'Erro ao listar motos' }, { status: 500 });
@@ -87,7 +93,7 @@ async function GET_handler(request: Request) {
 }
 
 async function POST_handler(request: Request) {
-  const auth = await requireUser(['ADMIN', 'GERENTE', 'ESTOQUE']);
+  const auth = await requireUser(CAN_CREATE);
   if (auth instanceof NextResponse) return auth;
 
   try {
@@ -113,7 +119,7 @@ async function POST_handler(request: Request) {
       renavam,
       ownership = 'PROPRIA',
       condition = 'SEMINOVA',
-      status = 'DISPONIVEL',
+      status: requestedStatus = 'DISPONIVEL',
       publicPrice,
       fipeCode,
       fipeValue,
@@ -134,6 +140,18 @@ async function POST_handler(request: Request) {
     if (missing.length) {
       return NextResponse.json({ error: `Campos obrigatórios ausentes: ${missing.join(', ')}` }, { status: 400 });
     }
+
+    const parsedPrice = parsePublicPrice(publicPrice);
+    if (!parsedPrice.ok) {
+      return NextResponse.json({ error: parsedPrice.error }, { status: 400 });
+    }
+    const price = parsedPrice.price;
+
+    const isSeller = auth.role === 'VENDEDOR';
+    // Vendedor sempre cria pré-cadastro. Demais perfis escolhem entre status de entrada válidos.
+    const status = isSeller
+      ? REVIEW_STATUS
+      : INITIAL_STATUSES.includes(requestedStatus) ? requestedStatus : 'DISPONIVEL';
 
     // Pré-cadastro pode não ter placa: salva como null, sem inventar identificador.
     const cleanPlate = typeof plate === 'string' && plate.trim() ? plate.toUpperCase().trim() : null;
@@ -163,12 +181,13 @@ async function POST_handler(request: Request) {
         mileage: Number(mileage) || 0, // pré-cadastro pode não ter quilometragem ainda
         fuel,
         displacement: displacement ? Number(displacement) : null,
-        chassis: chassis || null,
-        renavam: renavam || null,
+        // Vendedor não informa nem vê dados privados (chassi, renavam, custo, fornecedor).
+        chassis: isSeller ? null : chassis || null,
+        renavam: isSeller ? null : renavam || null,
         ownership,
         condition,
         status,
-        publicPrice: Number(publicPrice),
+        publicPrice: price,
         fipeCode: fipeCode || null,
         fipeValue: fipeValue ? Number(fipeValue) : null,
         fipeRefMonth: fipeRefMonth || null,
@@ -177,8 +196,8 @@ async function POST_handler(request: Request) {
         images: images ? (typeof images === 'string' ? images : JSON.stringify(images)) : null,
         features: features ? (typeof features === 'string' ? features : JSON.stringify(features)) : null,
         description,
-        supplierId: supplierId || null,
-        costs: acquisitionCost
+        supplierId: isSeller ? null : supplierId || null,
+        costs: !isSeller && acquisitionCost
           ? {
               create: [
                 {
@@ -196,7 +215,9 @@ async function POST_handler(request: Request) {
             {
               fromStatus: 'AGUARDANDO_ENTRADA',
               toStatus: status,
-              reason: 'Cadastro inicial de entrada no sistema.',
+              reason: isSeller
+                ? `Pré-cadastro feito por ${auth.name} (vendedor), aguardando revisão.`
+                : 'Cadastro inicial de entrada no sistema.',
               userName: auth.name,
             },
           ],
@@ -209,7 +230,16 @@ async function POST_handler(request: Request) {
       },
     });
 
-    return NextResponse.json(moto, { status: 201 });
+    await logAudit({
+      userId: auth.id,
+      action: isSeller ? 'MOTO_PRECADASTRO' : 'CREATE',
+      entity: 'Motorcycle',
+      entityId: moto.id,
+      details: `${isSeller ? 'Pré-cadastro' : 'Cadastro'} da moto ${moto.brand} ${moto.model}${moto.plate ? ` (${moto.plate})` : ''} por ${auth.name} (${auth.role}), status ${status}.`,
+      ipAddress: extractClientIp(request),
+    });
+
+    return NextResponse.json(redactMotoForRole(moto, canViewFinancialCosts(auth.role)), { status: 201 });
   } catch (error: any) {
     logError('Erro ao cadastrar moto:', error);
     return NextResponse.json({ error: publicMessage(error, 'Erro ao cadastrar moto') }, { status: 500 });
