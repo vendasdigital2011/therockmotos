@@ -137,6 +137,10 @@ async function POST_handler(request: Request) {
       });
     }
 
+    if (saleData?.status === 'CANCELADA' && type !== 'RECIBO_SINAL') {
+      return NextResponse.json({ error: 'Venda cancelada: não é possível emitir documentos para ela.' }, { status: 409 });
+    }
+
     if (!motoData) {
       return NextResponse.json({ error: 'Motocicleta não localizada para geração do documento' }, { status: 400 });
     }

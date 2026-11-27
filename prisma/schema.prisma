@@ -229,7 +229,9 @@ model LeadActivity {
 
 model Sale {
   id              String     @id @default(uuid())
-  motorcycleId    String     @unique
+  // Uma moto pode ter várias vendas no histórico, mas só uma ATIVA
+  // (índice único parcial "Sale_motorcycleId_active_key" criado na migração).
+  motorcycleId    String
   motorcycle      Motorcycle @relation(fields: [motorcycleId], references: [id])
   customerId      String
   customer        Customer   @relation(fields: [customerId], references: [id])
@@ -247,9 +249,16 @@ model Sale {
   tradeInModel    String?
   notes           String?
   createdAt       DateTime   @default(now())
+  status          String     @default("ATIVA") // ATIVA, CANCELADA
+  canceledAt      DateTime?
+  canceledById    String?
+  cancelReason    String?
 
   contracts       DocumentContract[]
   fiscalDocuments FiscalDocument[]
+
+  @@index([motorcycleId])
+  @@index([status])
 }
 
 model DocumentContract {

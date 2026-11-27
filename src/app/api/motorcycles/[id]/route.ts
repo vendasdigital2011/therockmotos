@@ -227,7 +227,7 @@ async function DELETE_handler(
     const { id } = await params;
     
     // Regra PRD 03: se houver movimentação/venda, não permitir exclusão física, arquivar
-    const hasSale = await prisma.sale.findUnique({ where: { motorcycleId: id } });
+    const hasSale = await prisma.sale.findFirst({ where: { motorcycleId: id } });
     if (hasSale) {
       // Arquivar
       await prisma.motorcycle.update({

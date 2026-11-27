@@ -29,6 +29,7 @@ async function GET_handler() {
     });
 
     const sales = await prisma.sale.findMany({
+      where: { status: 'ATIVA' },
       orderBy: { saleDate: 'desc' },
       take: 10,
     });

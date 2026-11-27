@@ -34,6 +34,11 @@ function buildSalesWhere(sp: URLSearchParams): Record<string, any> {
 
   const type = sp.get('type');
   if (type && PAYMENT_TYPES.includes(type)) where.paymentType = type;
+
+  // Por padrão só vendas ativas; status=CANCELADA ou status=TODAS para o histórico.
+  const status = sp.get('status');
+  if (status === 'CANCELADA') where.status = 'CANCELADA';
+  else if (status !== 'TODAS') where.status = 'ATIVA';
   return where;
 }
 
@@ -127,6 +132,10 @@ async function POST_handler(request: Request) {
 
     if (moto.status === 'VENDIDA') {
       return NextResponse.json({ error: 'Esta moto já foi vendida anteriormente.' }, { status: 400 });
+    }
+    const activeSale = await prisma.sale.findFirst({ where: { motorcycleId: moto.id, status: 'ATIVA' } });
+    if (activeSale) {
+      return NextResponse.json({ error: 'Esta moto já tem uma venda ativa.' }, { status: 400 });
     }
     if (moto.status === REVIEW_STATUS) {
       return NextResponse.json({ error: 'Esta moto ainda é um pré-cadastro aguardando revisão do gerente.' }, { status: 409 });

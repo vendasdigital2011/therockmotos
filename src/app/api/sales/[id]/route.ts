@@ -10,10 +10,10 @@ import { withRequest } from '@/lib/request-context';
 // - A moto recebida na troca é arquivada (se ainda não foi vendida).
 // - Títulos da venda e débitos da troca viram CANCELADO; valores já baixados em
 //   conta são estornados do saldo da conta.
-// - Contratos são arquivados e desvinculados; a venda é removida e uma cópia
-//   completa fica no log de auditoria.
-// O schema atual não tem status na venda e a moto só pode ter uma venda
-// (motorcycleId @unique), por isso a venda cancelada é removida após o registro.
+// - A venda fica com status CANCELADA (data, autor e motivo) e continua no
+//   histórico; contratos ligados a ela são arquivados.
+// - Só uma venda ATIVA por moto (índice único parcial), então a moto pode ser
+//   vendida de novo depois do cancelamento.
 async function POST_handler(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireUser(['ADMIN', 'GERENTE']);
   if (auth instanceof NextResponse) return auth;
@@ -34,6 +34,9 @@ async function POST_handler(request: Request, { params }: { params: Promise<{ id
       include: { motorcycle: true, customer: { select: { id: true, name: true } } },
     });
     if (!sale) return NextResponse.json({ error: 'Venda não encontrada.' }, { status: 404 });
+    if (sale.status === 'CANCELADA') {
+      return NextResponse.json({ error: 'Esta venda já está cancelada.' }, { status: 409 });
+    }
 
     const activeFiscal = await prisma.fiscalDocument.count({
       where: { saleId: id, status: { notIn: ['CANCELADA', 'REJEITADA'] } },
@@ -52,7 +55,7 @@ async function POST_handler(request: Request, { params }: { params: Promise<{ id
     });
     const tradeMoto = tradeCost?.motorcycle ?? null;
     if (tradeMoto) {
-      const tradeSold = await prisma.sale.findUnique({ where: { motorcycleId: tradeMoto.id } });
+      const tradeSold = await prisma.sale.findFirst({ where: { motorcycleId: tradeMoto.id, status: 'ATIVA' } });
       if (tradeSold || tradeMoto.status === 'VENDIDA') {
         return NextResponse.json(
           { error: 'A moto recebida na troca já foi vendida. Cancele primeiro a venda dela.' },
@@ -124,9 +127,13 @@ async function POST_handler(request: Request, { params }: { params: Promise<{ id
         });
       }
 
-      await tx.documentContract.updateMany({ where: { saleId: id }, data: { status: 'ARQUIVADO', saleId: null } });
-      await tx.fiscalDocument.updateMany({ where: { saleId: id }, data: { saleId: null } });
-      await tx.sale.delete({ where: { id } });
+      await tx.documentContract.updateMany({ where: { saleId: id }, data: { status: 'ARQUIVADO' } });
+      // Marca como cancelada só se ainda estiver ativa (dois cancelamentos simultâneos não passam).
+      const marked = await tx.sale.updateMany({
+        where: { id, status: 'ATIVA' },
+        data: { status: 'CANCELADA', canceledAt: new Date(), canceledById: auth.id, cancelReason: reason },
+      });
+      if (marked.count !== 1) throw new Error('SALE_ALREADY_CANCELED');
 
       return { titulosCancelados: entries.length, estornado };
     });
@@ -136,12 +143,15 @@ async function POST_handler(request: Request, { params }: { params: Promise<{ id
       action: 'SALE_CANCEL',
       entity: 'Sale',
       entityId: id,
-      details: `Venda cancelada por ${auth.name}. Motivo: "${reason}". Moto ${sale.motorcycle.brand} ${sale.motorcycle.model} (${sale.motorcycle.plate ?? 'sem placa'}) voltou a DISPONIVEL. Cliente ${sale.customer.name}. Preço R$ ${sale.salePrice.toLocaleString('pt-BR')}, troca R$ ${Number(sale.tradeInAmount ?? 0).toLocaleString('pt-BR')}${tradeMoto ? ` (moto ${tradeMoto.id} arquivada)` : ''}. Títulos cancelados: ${result.titulosCancelados}; estornado em conta: R$ ${result.estornado.toLocaleString('pt-BR')}. Registro original: ${JSON.stringify({ id: sale.id, saleDate: sale.saleDate, sellerId: sale.sellerId, customerId: sale.customerId, motorcycleId: sale.motorcycleId, paymentType: sale.paymentType, salePrice: sale.salePrice, tradeInAmount: sale.tradeInAmount, tradeInPlate: sale.tradeInPlate, tradeInModel: sale.tradeInModel })}`,
+      details: `Venda cancelada por ${auth.name}. Motivo: "${reason}". Moto ${sale.motorcycle.brand} ${sale.motorcycle.model} (${sale.motorcycle.plate ?? 'sem placa'}) voltou a DISPONIVEL. Cliente ${sale.customer.name}. Preço R$ ${sale.salePrice.toLocaleString('pt-BR')}, troca R$ ${Number(sale.tradeInAmount ?? 0).toLocaleString('pt-BR')}${tradeMoto ? ` (moto ${tradeMoto.id} arquivada)` : ''}. Títulos cancelados: ${result.titulosCancelados}; estornado em conta: R$ ${result.estornado.toLocaleString('pt-BR')}. A venda continua no histórico com status CANCELADA.`,
       ipAddress: extractClientIp(request),
     });
 
     return NextResponse.json({ success: true, ...result, tradeInMotorcycleId: tradeMoto?.id ?? null });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.message === 'SALE_ALREADY_CANCELED') {
+      return NextResponse.json({ error: 'Esta venda já está cancelada.' }, { status: 409 });
+    }
     logError('Erro ao cancelar venda:', error);
     return NextResponse.json({ error: 'Erro ao cancelar venda' }, { status: 500 });
   }

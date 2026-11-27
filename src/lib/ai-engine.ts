@@ -167,6 +167,7 @@ export async function answerOperationalQuery(
   // 2. Perguntas sobre margem e faturamento (apenas Admin/Gerente)
   if (isAskingCostOrMargin && (userRole === 'ADMIN' || userRole === 'GERENTE')) {
     const sales = await prisma.sale.findMany({
+      where: { status: 'ATIVA' },
       select: { salePrice: true, costBasis: true, grossProfit: true },
     });
 

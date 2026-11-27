@@ -15,7 +15,7 @@ async function GET_handler() {
       prisma.user.count(),
       prisma.motorcycle.count(),
       prisma.lead.count(),
-      prisma.sale.count(),
+      prisma.sale.count({ where: { status: 'ATIVA' } }),
     ]);
 
     const latencyMs = Date.now() - startTime;

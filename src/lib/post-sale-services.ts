@@ -24,7 +24,7 @@ export async function checkWarrantyEligibility(motorcycleId: string): Promise<{
   remainingDays?: number;
 }> {
   const sale = await prisma.sale.findFirst({
-    where: { motorcycleId },
+    where: { motorcycleId, status: 'ATIVA' },
     orderBy: { saleDate: 'desc' },
   });
 

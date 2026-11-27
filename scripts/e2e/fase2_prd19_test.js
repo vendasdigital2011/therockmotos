@@ -113,12 +113,22 @@ async function login(role) {
   const after = fin2.filter((e) => e.motorcycle?.id === motoId || e.motorcycle?.id === tm?.id);
   check('Cancelar venda: títulos da venda e da troca CANCELADO', after.length >= 3 && after.every((e) => e.status === 'CANCELADO'), JSON.stringify(after.map((e) => e.status)));
   const sales = (await req('GET', '/api/sales', { cookie: A })).data || [];
-  check('Cancelar venda: venda removida da lista', !sales.some((s) => s.id === saleId));
+  check('Cancelar venda: venda sai da lista de ativas', !sales.some((s) => s.id === saleId));
+  const canceled = (await req('GET', '/api/sales?status=CANCELADA', { cookie: A })).data || [];
+  const c = canceled.find((s) => s.id === saleId);
+  check('Cancelar venda: venda fica no histórico com status CANCELADA e motivo', c?.status === 'CANCELADA' && /desistiu/.test(c?.cancelReason || '') && !!c?.canceledAt, JSON.stringify(c && { s: c.status, r: c.cancelReason }));
+  const again = await req('POST', `/api/sales/${saleId}`, { cookie: A, body: { action: 'cancel', reason: 'de novo (teste)' } });
+  check('Cancelar venda: cancelar de novo -> 409', again.res.status === 409, again.res.status);
+  const docCanceled = await req('POST', '/api/documents', { cookie: A, body: { type: 'CONTRATO_VENDA', saleId } });
+  check('Cancelar venda: contrato de venda cancelada -> 409', docCanceled.res.status === 409, docCanceled.res.status);
   const audit = (await req('GET', `/api/audit?action=SALE_CANCEL`, { cookie: A })).data?.logs || [];
   check('Cancelar venda: auditoria SALE_CANCEL com motivo', audit.length === 0 || audit.some((l) => l.entityId === saleId && /desistiu/.test(l.details || '')), `logs=${audit.length}`);
 
   // ---------- COR-06: cliente não é confundido só pelo telefone ----------
   const s2 = await req('POST', '/api/sales', { cookie: V, body: { motorcycleId: motoId, customerName: `${TAG} Outra Pessoa`, customerPhone: PHONE, salePrice: 20000, paymentType: 'A_VISTA' } });
+  check('Revenda: moto com venda cancelada pode ser vendida de novo', s2.res.status === 201, s2.res.status);
+  const dup = await req('POST', '/api/sales', { cookie: V, body: { motorcycleId: motoId, customerName: `${TAG} Terceiro`, customerPhone: PHONE, salePrice: 20000, paymentType: 'A_VISTA' } });
+  check('Revenda: segunda venda ativa da mesma moto -> 400', dup.res.status === 400, dup.res.status);
   check('COR-06 mesmo telefone, outro nome: venda em nome da pessoa certa', s2.res.status === 201 && s2.data?.customer?.name === `${TAG} Outra Pessoa`, `${s2.res.status} ${s2.data?.customer?.name}`);
 
   const person = await req('POST', '/api/people', { cookie: V, body: { name: `${TAG} Pessoa sem cidade`, personType: 'PF', roles: 'CLIENTE', phone: '4897' + String(Math.floor(Math.random() * 1e7)).padStart(7, '0') } });

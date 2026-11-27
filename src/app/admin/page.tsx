@@ -186,6 +186,8 @@ interface Sale {
   tradeInAmount?: number;
   tradeInPlate?: string;
   tradeInModel?: string;
+  status?: string; // ATIVA | CANCELADA
+  cancelReason?: string | null;
   notes?: string;
   motorcycle: {
     id: string;
@@ -318,7 +320,7 @@ export default function AdminPage() {
   const [motos, setMotos] = useState<Motorcycle[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
-  const [saleFilters, setSaleFilters] = useState({ from: '', to: '', customer: '', plate: '', sellerId: '', type: '' });
+  const [saleFilters, setSaleFilters] = useState({ from: '', to: '', customer: '', plate: '', sellerId: '', type: '', status: '' });
   const [finance, setFinance] = useState<FinancialEntry[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [team, setTeam] = useState<any[]>([]);
@@ -4164,7 +4166,7 @@ export default function AdminPage() {
                   if (res.ok) setSales(await res.json());
                   else showToast('Não foi possível filtrar as vendas');
                 }}
-                className="bg-white rounded-2xl border border-slate-200/80 p-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 items-end"
+                className="bg-white rounded-2xl border border-slate-200/80 p-3 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 items-end"
               >
                 <label className="text-[10px] font-bold text-slate-500">De
                   <input type="date" value={saleFilters.from} onChange={(e) => setSaleFilters({ ...saleFilters, from: e.target.value })} className="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
@@ -4194,11 +4196,18 @@ export default function AdminPage() {
                     <option value="TROCA">Com troca</option>
                   </select>
                 </label>
+                <label className="text-[10px] font-bold text-slate-500">Situação
+                  <select value={saleFilters.status} onChange={(e) => setSaleFilters({ ...saleFilters, status: e.target.value })} className="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-slate-200 text-xs">
+                    <option value="">Ativas</option>
+                    <option value="CANCELADA">Canceladas</option>
+                    <option value="TODAS">Todas</option>
+                  </select>
+                </label>
                 <div className="flex gap-1.5">
                   <button type="submit" className="flex-1 px-3 py-1.5 bg-[#6d3df5] hover:bg-[#5b32d0] text-white text-xs font-bold rounded-lg cursor-pointer">Filtrar</button>
                   <button
                     type="button"
-                    onClick={() => { setSaleFilters({ from: '', to: '', customer: '', plate: '', sellerId: '', type: '' }); loadData(); }}
+                    onClick={() => { setSaleFilters({ from: '', to: '', customer: '', plate: '', sellerId: '', type: '', status: '' }); loadData(); }}
                     className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg cursor-pointer"
                   >
                     Limpar
@@ -4241,6 +4250,11 @@ export default function AdminPage() {
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
                               {s.paymentType}
                             </span>
+                            {s.status === 'CANCELADA' && (
+                              <span className="ml-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700" title={s.cancelReason || ''}>
+                                Cancelada
+                              </span>
+                            )}
                           </td>
                           <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900">
                             R$ {s.salePrice.toLocaleString('pt-BR')}
@@ -4251,6 +4265,7 @@ export default function AdminPage() {
                             </td>
                           )}
                           <td className="py-3.5 px-4 text-center">
+                            {s.status !== 'CANCELADA' && (
                             <button
                               onClick={() => handleOpenSaleContracts(s)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold rounded-lg transition cursor-pointer"
@@ -4258,7 +4273,8 @@ export default function AdminPage() {
                             >
                               <Printer className="w-3.5 h-3.5" /> Contrato & Garantia
                             </button>
-                            {(currentUser?.role === 'ADMIN' || currentUser?.role === 'GERENTE') && (
+                            )}
+                            {(currentUser?.role === 'ADMIN' || currentUser?.role === 'GERENTE') && s.status !== 'CANCELADA' && (
                               <button
                                 onClick={async () => {
                                   const reason = window.prompt(
