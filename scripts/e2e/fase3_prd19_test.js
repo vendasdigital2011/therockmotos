@@ -150,10 +150,10 @@ async function login(role) {
   check('CONTRATO (admin) traz chassi e renavam', htmlA.includes(CHASSI) && htmlA.includes('01234567890'));
   const cV = await req('POST', '/api/documents', { cookie: V, body: { type: 'CONTRATO_VENDA', saleId: sid } });
   const htmlV = cV.data?.document?.contentHtml || cV.data?.contentHtml || '';
-  check('CONTRATO (vendedor) sem chassi/renavam completos', htmlV.length > 100 && !htmlV.includes(CHASSI) && !htmlV.includes('01234567890'), cV.res.status);
-  check('CONTRATO resposta não devolve a moto com chassi/renavam', !JSON.stringify(cV.data || {}).includes(CHASSI) && !JSON.stringify(cA.data?.motorcycle || {}).includes('renavam'));
+  check('CONTRATO (vendedor) com chassi/renavam completos (decisão 04/12)', htmlV.length > 100 && htmlV.includes(CHASSI) && htmlV.includes('01234567890'), cV.res.status);
+  check('CONTRATO resposta não devolve a moto (JSON) com chassi/renavam', !JSON.stringify(cV.data?.motorcycle || {}).includes(CHASSI) && !JSON.stringify(cA.data?.motorcycle || {}).includes('renavam'));
   const docsV = JSON.stringify((await req('GET', `/api/documents?saleId=${sid}`, { cookie: V })).data || {});
-  check('Documentos (vendedor): contrato do admin aparece com chassi/renavam mascarados', docsV.includes(`${TAG} contrato`) && !docsV.includes(CHASSI) && !docsV.includes('01234567890'));
+  check('Documentos (vendedor): contrato traz chassi completo, mas a moto no JSON não', docsV.includes(`${TAG} contrato`) && docsV.includes(CHASSI) && !/"chassis"/.test(docsV));
   const docsA = JSON.stringify((await req('GET', `/api/documents?saleId=${sid}`, { cookie: A })).data || {});
   check("Documentos (admin): contrato com chassi completo", docsA.includes(CHASSI));
 

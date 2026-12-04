@@ -5,7 +5,7 @@ import { logAudit, extractClientIp } from '@/lib/audit';
 import { logError } from '@/lib/logger';
 import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
-import { REVIEW_STATUS, isManager, parsePublicPrice, redactMotoForRole, parseMissingDocuments, parsePlateLocation, missingDocumentsList, VEHICLE_DOCUMENTS } from '@/lib/motorcycle-rules';
+import { REVIEW_STATUS, isManager, parsePublicPrice, redactMotoForRole, parseMissingDocuments, parsePlateLocation, missingDocumentsList, VEHICLE_DOCUMENTS, parseChassis, parseRenavam, maskTail } from '@/lib/motorcycle-rules';
 
 async function GET_handler(
   request: Request,
@@ -130,6 +130,36 @@ async function PATCH_handler(
       }
     }
 
+    // Chassi e Renavam (gestor/estoque; o vendedor já é barrado acima).
+    let idData: { chassis?: string | null; renavam?: string | null } = {};
+    if ('chassis' in (body ?? {}) || 'renavam' in (body ?? {})) {
+      if ('chassis' in body) {
+        const ch = parseChassis(body.chassis);
+        if (!ch.ok) return NextResponse.json({ error: ch.error }, { status: 400 });
+        if (ch.chassis && (await prisma.motorcycle.findFirst({ where: { chassis: ch.chassis, id: { not: id } } }))) {
+          return NextResponse.json({ error: 'Já existe outro veículo com este chassi.' }, { status: 400 });
+        }
+        idData.chassis = ch.chassis;
+      }
+      if ('renavam' in body) {
+        const rv = parseRenavam(body.renavam);
+        if (!rv.ok) return NextResponse.json({ error: rv.error }, { status: 400 });
+        idData.renavam = rv.renavam;
+      }
+      const changed = (idData.chassis !== undefined && idData.chassis !== currentMoto.chassis) ||
+        (idData.renavam !== undefined && idData.renavam !== currentMoto.renavam);
+      if (changed) {
+        await logAudit({
+          userId: auth.id,
+          action: 'MOTO_IDENTIFICACAO',
+          entity: 'Motorcycle',
+          entityId: id,
+          details: `Chassi/Renavam da moto ${currentMoto.brand} ${currentMoto.model} (${currentMoto.plate ?? 'sem placa'}) atualizados por ${userName}: chassi ${maskTail(currentMoto.chassis) ?? 'vazio'} → ${maskTail(idData.chassis ?? currentMoto.chassis) ?? 'vazio'}; renavam ${maskTail(currentMoto.renavam, 2) ?? 'vazio'} → ${maskTail(idData.renavam ?? currentMoto.renavam, 2) ?? 'vazio'}.`,
+          ipAddress: extractClientIp(request),
+        });
+      }
+    }
+
     // COR-10: município/UF de emplacamento e documentos faltantes.
     let plateData: { plateCity?: string | null; plateState?: string | null } = {};
     if ('plateCity' in (body ?? {}) || 'plateState' in (body ?? {})) {
@@ -230,6 +260,7 @@ async function PATCH_handler(
         features: features ? (typeof features === 'string' ? features : JSON.stringify(features)) : undefined,
         isPublic: typeof isPublic === 'boolean' ? isPublic : undefined,
         ...plateData,
+        ...idData,
         missingDocuments: docsJson,
       },
       include: {

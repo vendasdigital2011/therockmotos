@@ -7,6 +7,7 @@ import { logError } from '@/lib/logger';
 import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
 import { parseTradeIn, computeSettlement } from '@/lib/sale-rules';
+import { composeAddress, normalizeCep, normalizeUf } from '@/lib/person-rules';
 import { REVIEW_STATUS, redactMotoForRole } from '@/lib/motorcycle-rules';
 
 const PAYMENT_TYPES = ['A_VISTA', 'FINANCIAMENTO', 'TROCA', 'CONSIGNACAO'];
@@ -99,6 +100,23 @@ async function POST_handler(request: Request) {
       );
     }
 
+    // Reteste 04/12: endereço do comprador informado já na venda (vai para o cadastro e o contrato).
+    const buyerCep = normalizeCep(body.customerPostalCode);
+    if (buyerCep === 'INVALIDO') return NextResponse.json({ error: 'CEP do comprador inválido (8 dígitos).' }, { status: 400 });
+    const buyerUf = normalizeUf(body.customerState);
+    if (buyerUf === 'INVALIDO') return NextResponse.json({ error: 'UF do comprador inválida.' }, { status: 400 });
+    const buyerStreet = composeAddress(body.customerStreet, body.customerNumber, body.customerComplement);
+    const txt = (v: unknown, max = 80) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+    const buyerAddress = {
+      postalCode: buyerCep,
+      address: buyerStreet,
+      neighborhood: txt(body.customerNeighborhood),
+      city: txt(body.customerCity),
+      state: buyerUf,
+    };
+    // Só os campos preenchidos (não apaga endereço já cadastrado com campos vazios).
+    const buyerAddressFilled = Object.fromEntries(Object.entries(buyerAddress).filter(([, v]) => v));
+
     // COR-04: dados da troca validados, sem valores inventados.
     const parsedTrade = parseTradeIn(body);
     if (!parsedTrade.ok) return NextResponse.json({ error: parsedTrade.error }, { status: 400 });
@@ -186,8 +204,11 @@ async function POST_handler(request: Request) {
             phone: customerPhone,
             document: customerDocument || null,
             email: customerEmail || null,
+            ...buyerAddressFilled,
           },
         });
+      } else if (Object.keys(buyerAddressFilled).length) {
+        customer = await tx.customer.update({ where: { id: customer.id }, data: buyerAddressFilled });
       }
 
       // Registra a Venda

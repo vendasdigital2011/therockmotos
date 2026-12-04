@@ -12,21 +12,18 @@ import { logError } from '@/lib/logger';
 import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
 import { maskDocument } from '@/lib/documents-br';
-import { maskTail } from '@/lib/motorcycle-rules';
 
 // Perfis que veem chassi/renavam completos e o documento do cliente.
 const SEE_VEHICLE_IDS = ['ADMIN', 'GERENTE', 'FINANCEIRO'];
 
-// Para os demais perfis: chassi e renavam mascarados também dentro do HTML já salvo
-// (um contrato gerado pelo gerente não pode expô-los ao vendedor) e documento do
-// cliente mascarado no JSON.
+// Decisão da loja (04/12/2026): o contrato é documento legal e sai com chassi e
+// Renavam completos, seja quem for que o gere ou abra. Fora do contrato (listas,
+// ficha, JSON) o vendedor continua sem esses dados e vê o CPF mascarado.
 function redactDocument(doc: any, canSee: boolean) {
   const moto = doc.motorcycle || {};
-  const { chassis, renavam, ...motoPublic } = moto;
+  const { chassis: _c, renavam: _r, ...motoPublic } = moto;
   if (canSee) return { ...doc, motorcycle: doc.motorcycle ? motoPublic : doc.motorcycle };
-  let html: string = doc.contentHtml || '';
-  if (chassis && chassis.length >= 6) html = html.split(chassis).join(maskTail(chassis) as string);
-  if (renavam && renavam.length >= 6) html = html.split(renavam).join(maskTail(renavam, 2) as string);
+  const html: string = doc.contentHtml || '';
   const sale = doc.sale
     ? { ...doc.sale, customer: doc.sale.customer ? { ...doc.sale.customer, document: maskDocument(doc.sale.customer.document) } : doc.sale.customer }
     : doc.sale;
@@ -184,9 +181,9 @@ async function POST_handler(request: Request) {
       yearModel: motoData.yearModel,
       color: motoData.color,
       plate: motoData.plate,
-      // Renavam e chassi completos só no contrato de compra e venda e para perfis autorizados.
-      renavam: canSeeVehicleIds && type === 'CONTRATO_VENDA' ? motoData.renavam || '' : '',
-      chassi: canSeeVehicleIds && type === 'CONTRATO_VENDA' ? motoData.chassis || '' : '',
+      // Renavam e chassi completos no contrato de compra e venda, para qualquer perfil.
+      renavam: type === 'CONTRATO_VENDA' ? motoData.renavam || '' : '',
+      chassi: type === 'CONTRATO_VENDA' ? motoData.chassis || '' : '',
       mileage: motoData.mileage,
     };
 

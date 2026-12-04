@@ -6,7 +6,7 @@ import { publicMessage } from '@/lib/errors';
 import { withRequest } from '@/lib/request-context';
 import { logAudit, extractClientIp } from '@/lib/audit';
 
-import { REVIEW_STATUS, parsePublicPrice, redactMotoForRole, parseMissingDocuments, parsePlateLocation } from '@/lib/motorcycle-rules';
+import { REVIEW_STATUS, parsePublicPrice, redactMotoForRole, parseMissingDocuments, parsePlateLocation, parseChassis, parseRenavam } from '@/lib/motorcycle-rules';
 
 // COR-02: perfis que podem cadastrar moto. VENDEDOR faz pré-cadastro, que fica
 // AGUARDANDO_REVISAO até ADMIN/GERENTE aprovar (fora da vitrine nesse meio tempo).
@@ -153,6 +153,21 @@ async function POST_handler(request: Request) {
     const docs = parseMissingDocuments(body?.missingDocuments);
     if (!docs.ok) return NextResponse.json({ error: docs.error }, { status: 400 });
 
+    // Chassi e Renavam: informados por gestor/estoque (vendedor não informa), validados.
+    let cleanChassis: string | null = null;
+    let cleanRenavam: string | null = null;
+    if (auth.role !== 'VENDEDOR') {
+      const ch = parseChassis(chassis);
+      if (!ch.ok) return NextResponse.json({ error: ch.error }, { status: 400 });
+      const rv = parseRenavam(renavam);
+      if (!rv.ok) return NextResponse.json({ error: rv.error }, { status: 400 });
+      cleanChassis = ch.chassis;
+      cleanRenavam = rv.renavam;
+      if (cleanChassis && (await prisma.motorcycle.findFirst({ where: { chassis: cleanChassis } }))) {
+        return NextResponse.json({ error: 'Já existe um veículo cadastrado com este chassi.' }, { status: 400 });
+      }
+    }
+
     const isSeller = auth.role === 'VENDEDOR';
     // Vendedor sempre cria pré-cadastro. Demais perfis escolhem entre status de entrada válidos.
     const status = isSeller
@@ -191,8 +206,8 @@ async function POST_handler(request: Request) {
         fuel,
         displacement: displacement ? Number(displacement) : null,
         // Vendedor não informa nem vê dados privados (chassi, renavam, custo, fornecedor).
-        chassis: isSeller ? null : chassis || null,
-        renavam: isSeller ? null : renavam || null,
+        chassis: cleanChassis,
+        renavam: cleanRenavam,
         ownership,
         condition,
         status,

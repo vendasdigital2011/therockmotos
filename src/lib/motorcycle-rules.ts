@@ -78,6 +78,27 @@ export function parsePlateLocation(city: unknown, state: unknown):
   return { ok: true, city: c, state: uf };
 }
 
+/**
+ * Chassi (VIN): 17 caracteres, letras e números, sem I, O e Q.
+ * Vazio = null (não informado). Retorna o valor normalizado ou erro.
+ */
+export function parseChassis(value: unknown): { ok: true; chassis: string | null } | { ok: false; error: string } {
+  if (value === undefined || value === null || String(value).trim() === '') return { ok: true, chassis: null };
+  const v = String(value).toUpperCase().replace(/[\s.-]/g, '');
+  if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(v)) {
+    return { ok: false, error: 'Chassi inválido: são 17 letras e números (sem I, O e Q).' };
+  }
+  return { ok: true, chassis: v };
+}
+
+/** Renavam: 9 a 11 dígitos (os antigos têm 9; hoje são 11). Vazio = null. */
+export function parseRenavam(value: unknown): { ok: true; renavam: string | null } | { ok: false; error: string } {
+  if (value === undefined || value === null || String(value).trim() === '') return { ok: true, renavam: null };
+  const v = String(value).replace(/\D/g, '');
+  if (v.length < 9 || v.length > 11) return { ok: false, error: 'Renavam inválido: são 9 a 11 dígitos.' };
+  return { ok: true, renavam: v };
+}
+
 /** Mantém só os 4 últimos caracteres (chassi). */
 export function maskTail(value: string | null | undefined, keep = 4): string | null {
   if (!value) return null;

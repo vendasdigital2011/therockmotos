@@ -356,6 +356,11 @@ export default function AdminPage() {
   // COR-10: filtro e edição de documentos faltantes / emplacamento.
   const [docsFilter, setDocsFilter] = useState<'ALL' | 'FALTANDO' | 'COMPLETO'>('ALL');
   const [newPlateCity, setNewPlateCity] = useState('');
+  // Reteste 04/12: chassi e Renavam no cadastro (gestor/estoque) e edição na ficha.
+  const [newChassis, setNewChassis] = useState('');
+  const [newRenavam, setNewRenavam] = useState('');
+  const [idEdit, setIdEdit] = useState<{ chassis: string; renavam: string } | null>(null);
+  const [savingId, setSavingId] = useState(false);
   const [newPlateState, setNewPlateState] = useState('');
   const [newMissingDocs, setNewMissingDocs] = useState<string[]>([]);
   const [docsEdit, setDocsEdit] = useState<string[] | null>(null);
@@ -444,6 +449,14 @@ export default function AdminPage() {
   const [saleTradeDebts, setSaleTradeDebts] = useState('');
   const [saleTradeDebtsDesc, setSaleTradeDebtsDesc] = useState('');
   const [saleDiscount, setSaleDiscount] = useState('');
+  // Reteste 04/12: endereço do comprador já na venda (vai para o cadastro e o contrato).
+  const [saleCustCep, setSaleCustCep] = useState('');
+  const [saleCustStreet, setSaleCustStreet] = useState('');
+  const [saleCustNumber, setSaleCustNumber] = useState('');
+  const [saleCustComplement, setSaleCustComplement] = useState('');
+  const [saleCustNeighborhood, setSaleCustNeighborhood] = useState('');
+  const [saleCustCity, setSaleCustCity] = useState('');
+  const [saleCustState, setSaleCustState] = useState('');
   const [submittingSale, setSubmittingSale] = useState(false);
 
   // Modal Nova Pessoa (PRD 02)
@@ -509,8 +522,6 @@ export default function AdminPage() {
   const [baixaDate, setBaixaDate] = useState('');
   const [savingBaixa, setSavingBaixa] = useState(false);
   // COR-05: cadastro guiado da primeira conta financeira (caixa, banco ou PIX).
-  const [newAccountName, setNewAccountName] = useState('');
-  const [newAccountType, setNewAccountType] = useState<'CAIXA' | 'BANCO' | 'PIX'>('CAIXA');
   const [savingAccount, setSavingAccount] = useState(false);
 
   // Estados CRM Avançado & Atendimento (PRD 08)
@@ -688,6 +699,7 @@ export default function AdminPage() {
   useEffect(() => {
     setDocsEdit(null);
     setPriceEditOpen(false);
+    setIdEdit(null);
   }, [selectedMoto?.id]);
 
   // COR-01: revalida a sessão quando a página volta do cache do navegador
@@ -921,6 +933,17 @@ export default function AdminPage() {
     }
   };
 
+  // Reteste 04/12: contrato preenchido a partir da venda, com endereço do cadastro e a troca.
+  const fillGenDocFromSale = (sale: any) => {
+    setGenDocMotoId(sale.motorcycle.id);
+    setGenDocBuyerName(sale.customer.name);
+    setGenDocBuyerDoc(sale.customer.document || '');
+    setGenDocBuyerPhone(sale.customer.phone);
+    setGenDocBuyerAddress(sale.customer.address || '');
+    setGenDocSalePrice(sale.salePrice);
+    setGenDocEntryAmount(sale.entryAmount || 0);
+  };
+
   const handleOpenSaleContracts = (sale: Sale) => {
     const foundDoc = documents.find((d) => d.saleId === sale.id && d.type === 'CONTRATO_VENDA');
     if (foundDoc) {
@@ -928,12 +951,7 @@ export default function AdminPage() {
     } else {
       setGenDocType('CONTRATO_VENDA');
       setGenDocSaleId(sale.id);
-      setGenDocMotoId(sale.motorcycle.id);
-      setGenDocBuyerName(sale.customer.name);
-      setGenDocBuyerDoc(sale.customer.document || '');
-      setGenDocBuyerPhone(sale.customer.phone);
-      setGenDocSalePrice(sale.salePrice);
-      setGenDocEntryAmount(sale.entryAmount || 0);
+      fillGenDocFromSale(sale);
       setShowModalGenerateDoc(true);
     }
   };
@@ -1172,6 +1190,8 @@ export default function AdminPage() {
     setNewPlateCity('');
     setNewPlateState('');
     setNewMissingDocs([]);
+    setNewChassis('');
+    setNewRenavam('');
     setShowModalMoto(true);
   };
 
@@ -1217,6 +1237,8 @@ export default function AdminPage() {
           acquisitionCost: canViewCosts ? newAcqCost : undefined,
           supplierId: canViewCosts ? newSupplierId || null : null,
           features: newFeatures,
+          chassis: newChassis || undefined,
+          renavam: newRenavam || undefined,
           plateCity: newPlateCity || undefined,
           plateState: newPlateState || undefined,
           missingDocuments: newMissingDocs,
@@ -1420,6 +1442,13 @@ export default function AdminPage() {
     setSaleTradeOwnerDoc('');
     setSaleTradeDebts('');
     setSaleTradeDebtsDesc('');
+    setSaleCustCep('');
+    setSaleCustStreet('');
+    setSaleCustNumber('');
+    setSaleCustComplement('');
+    setSaleCustNeighborhood('');
+    setSaleCustCity('');
+    setSaleCustState('');
     setShowModalSale(true);
   };
 
@@ -1455,6 +1484,13 @@ export default function AdminPage() {
           customerName: saleCustName,
           customerPhone: saleCustPhone,
           customerDocument: saleCustDoc,
+          customerPostalCode: saleCustCep || undefined,
+          customerStreet: saleCustStreet || undefined,
+          customerNumber: saleCustNumber || undefined,
+          customerComplement: saleCustComplement || undefined,
+          customerNeighborhood: saleCustNeighborhood || undefined,
+          customerCity: saleCustCity || undefined,
+          customerState: saleCustState || undefined,
           salePrice: Number(salePrice),
           discountAmount: saleDiscount ? Number(saleDiscount) : undefined,
           paymentType: salePaymentType,
@@ -1721,7 +1757,7 @@ export default function AdminPage() {
     if (!baixaEntry || savingBaixa) return;
     const saldoAberto = Math.round((Number(baixaEntry.amount) - Number(baixaEntry.paidAmount ?? 0)) * 100) / 100;
     if (!baixaAccountId) {
-      alert('Selecione a conta que recebeu ou pagou o valor (ou cadastre a primeira conta acima).');
+      alert('Escolha como foi pago: PIX, Dinheiro (caixa) ou Banco.');
       return;
     }
     if (!(Number(baixaPaidAmount) > 0)) {
@@ -1950,6 +1986,13 @@ export default function AdminPage() {
     setSaleTradeOwnerDoc('');
     setSaleTradeDebts('');
     setSaleTradeDebtsDesc('');
+    setSaleCustCep('');
+    setSaleCustStreet('');
+    setSaleCustNumber('');
+    setSaleCustComplement('');
+    setSaleCustNeighborhood('');
+    setSaleCustCity('');
+    setSaleCustState('');
     setShowModalSale(true);
   };
 
@@ -3633,6 +3676,74 @@ export default function AdminPage() {
                             {selectedMoto.plate || 'sem placa'}
                           </span>
                         </div>
+                        {['ADMIN', 'GERENTE', 'ESTOQUE'].includes(currentUser?.role || '') && (
+                          <div className="py-1 text-right">
+                            {idEdit === null ? (
+                              <button
+                                onClick={() => setIdEdit({ chassis: selectedMoto.chassis || '', renavam: selectedMoto.renavam || '' })}
+                                className="text-[10px] font-bold text-purple-700 hover:underline cursor-pointer"
+                              >
+                                Editar chassi e Renavam
+                              </button>
+                            ) : (
+                              <div className="space-y-1.5 text-left">
+                                <input
+                                  type="text"
+                                  autoComplete="off"
+                                  maxLength={20}
+                                  placeholder="Chassi (17 caracteres)"
+                                  value={idEdit.chassis}
+                                  onChange={(e) => setIdEdit({ ...idEdit, chassis: e.target.value.toUpperCase() })}
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px] font-mono uppercase"
+                                />
+                                <input
+                                  type="text"
+                                  autoComplete="off"
+                                  inputMode="numeric"
+                                  maxLength={14}
+                                  placeholder="Renavam (9 a 11 dígitos)"
+                                  value={idEdit.renavam}
+                                  onChange={(e) => setIdEdit({ ...idEdit, renavam: e.target.value })}
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px] font-mono"
+                                />
+                                <div className="flex gap-1.5">
+                                  <button
+                                    disabled={savingId}
+                                    onClick={async () => {
+                                      setSavingId(true);
+                                      try {
+                                        const res = await fetch(`/api/motorcycles/${selectedMoto.id}`, {
+                                          method: 'PATCH',
+                                          headers: { 'Content-Type': 'application/json' },
+                                          body: JSON.stringify({ chassis: idEdit.chassis, renavam: idEdit.renavam }),
+                                        });
+                                        if (res.ok) {
+                                          showToast('Chassi e Renavam atualizados.');
+                                          setIdEdit(null);
+                                          loadData();
+                                        } else {
+                                          const err = await res.json().catch(() => ({}));
+                                          alert(err.error || 'Não foi possível salvar.');
+                                        }
+                                      } finally {
+                                        setSavingId(false);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 bg-purple-700 hover:bg-purple-800 disabled:opacity-50 text-white text-[10px] font-bold rounded-lg cursor-pointer"
+                                  >
+                                    {savingId ? 'Salvando...' : 'Salvar'}
+                                  </button>
+                                  <button
+                                    onClick={() => setIdEdit(null)}
+                                    className="px-2.5 py-1 bg-white border border-slate-200 text-slate-700 text-[10px] font-bold rounded-lg cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
                         <div className="flex justify-between items-center py-2 border-b border-slate-100">
                           <span className="text-slate-500">Renavam:</span>
                           <span className="font-mono font-bold text-slate-800">
@@ -6859,6 +6970,29 @@ export default function AdminPage() {
               {/* COR-10: emplacamento e documentos faltantes */}
               <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
                 <span className="text-xs font-bold text-purple-700 block">Emplacamento e documentos</span>
+                {currentUser?.role !== 'VENDEDOR' && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      maxLength={20}
+                      placeholder="Chassi (17 caracteres)"
+                      value={newChassis}
+                      onChange={(e) => setNewChassis(e.target.value.toUpperCase())}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono uppercase bg-white"
+                    />
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      inputMode="numeric"
+                      maxLength={14}
+                      placeholder="Renavam (9 a 11 dígitos)"
+                      value={newRenavam}
+                      onChange={(e) => setNewRenavam(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white"
+                    />
+                  </div>
+                )}
                 <div className="grid grid-cols-3 gap-3">
                   <input
                     type="text"
@@ -7616,11 +7750,41 @@ export default function AdminPage() {
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium"
                   />
                 </div>
+                {/* Reteste 04/12: endereço do comprador já na venda (entra no contrato) */}
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                  <span className="text-[11px] font-bold text-slate-700 block">
+                    Endereço do comprador <span className="font-normal text-slate-500">(sai no contrato)</span>
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input type="text" name="comprador-cep" autoComplete="off" inputMode="numeric" placeholder="CEP" value={saleCustCep} onChange={(e) => setSaleCustCep(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white" />
+                    <input type="text" name="comprador-logradouro" autoComplete="off" placeholder="Logradouro (rua, avenida)" value={saleCustStreet} onChange={(e) => setSaleCustStreet(e.target.value)} className="col-span-2 w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input type="text" name="comprador-numero" autoComplete="off" placeholder="Número" value={saleCustNumber} onChange={(e) => setSaleCustNumber(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
+                    <input type="text" name="comprador-complemento" autoComplete="off" placeholder="Complemento" value={saleCustComplement} onChange={(e) => setSaleCustComplement(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
+                    <input type="text" name="comprador-bairro" autoComplete="off" placeholder="Bairro" value={saleCustNeighborhood} onChange={(e) => setSaleCustNeighborhood(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input type="text" name="comprador-cidade" autoComplete="off" placeholder="Cidade" value={saleCustCity} onChange={(e) => setSaleCustCity(e.target.value)} className="col-span-2 w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
+                    <input type="text" name="comprador-uf" autoComplete="off" maxLength={2} placeholder="UF" value={saleCustState} onChange={(e) => setSaleCustState(e.target.value.toUpperCase())} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono uppercase bg-white" />
+                  </div>
+                </div>
               </div>
 
               <div className="space-y-3">
                 <label className="block text-xs font-bold text-slate-800">
                   3. Condições de Pagamento *
+                </label>
+                {/* Reteste 04/12: troca visível sem depender da lista de modalidade */}
+                <label className="flex items-center gap-2 p-3 rounded-xl border-2 border-amber-300 bg-amber-50 text-xs font-bold text-amber-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={salePaymentType === 'TROCA'}
+                    onChange={(e) => setSalePaymentType(e.target.checked ? 'TROCA' : 'A_VISTA')}
+                    className="w-4 h-4"
+                  />
+                  O cliente vai dar uma moto na troca
+                  <span className="font-normal text-amber-800">(abre os dados da moto recebida, débitos e a diferença a receber)</span>
                 </label>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -8338,68 +8502,64 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              {financialAccounts.length === 0 && (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
-                  <p className="text-xs text-amber-900">
-                    <b>Nenhuma conta cadastrada.</b> Para registrar o pagamento, cadastre onde o dinheiro entra ou sai: caixa da loja, conta bancária ou chave PIX.
-                  </p>
-                  <div className="grid grid-cols-[1fr_110px] gap-2">
-                    <input
-                      type="text"
-                      autoComplete="off"
-                      placeholder="Nome da conta (ex.: Caixa da loja)"
-                      value={newAccountName}
-                      onChange={(e) => setNewAccountName(e.target.value)}
-                      className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
-                    />
-                    <select
-                      value={newAccountType}
-                      onChange={(e) => setNewAccountType(e.target.value as 'CAIXA' | 'BANCO' | 'PIX')}
-                      className="px-2 py-2 rounded-xl border border-slate-200 text-xs bg-white"
-                    >
-                      <option value="CAIXA">Caixa</option>
-                      <option value="BANCO">Banco</option>
-                      <option value="PIX">PIX</option>
-                    </select>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={savingAccount}
-                    onClick={async () => {
-                      if (newAccountName.trim().length < 2) { alert('Informe o nome da conta.'); return; }
-                      setSavingAccount(true);
-                      try {
-                        const res = await fetch('/api/financial/accounts', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ name: newAccountName.trim(), type: newAccountType }),
-                        });
-                        const data = await res.json().catch(() => ({}));
-                        if (res.ok) {
-                          setFinancialAccounts((prev: any[]) => [...prev, data]);
-                          setBaixaAccountId(data.id);
-                          setNewAccountName('');
-                          showToast(`Conta "${data.name}" cadastrada.`);
-                        } else {
-                          alert(data.error || 'Não foi possível cadastrar a conta.');
-                        }
-                      } finally {
-                        setSavingAccount(false);
-                      }
-                    }}
-                    className="px-3 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl cursor-pointer"
-                  >
-                    {savingAccount ? 'Cadastrando...' : 'Cadastrar conta'}
-                  </button>
+              {/* Reteste 04/12: forma de pagamento em um clique (cria a conta se ainda não existir). */}
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2">
+                <p className="text-xs font-bold text-emerald-900">
+                  Como foi {baixaEntry.type === 'RECEITA' ? 'recebido' : 'pago'}?
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    { type: 'PIX', label: 'PIX', name: 'PIX da loja' },
+                    { type: 'CAIXA', label: 'Dinheiro (caixa)', name: 'Caixa da loja (dinheiro)' },
+                    { type: 'BANCO', label: 'Banco / transferência', name: 'Conta bancária' },
+                  ] as const).map((opt) => {
+                    const existing = financialAccounts.find((a: any) => a.type === opt.type);
+                    const selected = existing && baixaAccountId === existing.id;
+                    return (
+                      <button
+                        key={opt.type}
+                        type="button"
+                        disabled={savingAccount}
+                        onClick={async () => {
+                          if (existing) { setBaixaAccountId(existing.id); return; }
+                          setSavingAccount(true);
+                          try {
+                            const res = await fetch('/api/financial/accounts', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ name: opt.name, type: opt.type }),
+                            });
+                            const data = await res.json().catch(() => ({}));
+                            if (res.ok) {
+                              setFinancialAccounts((prev: any[]) => [...prev, data]);
+                              setBaixaAccountId(data.id);
+                              showToast(`Conta "${data.name}" criada e selecionada.`);
+                            } else {
+                              alert(data.error || 'Não foi possível criar a conta.');
+                            }
+                          } finally {
+                            setSavingAccount(false);
+                          }
+                        }}
+                        className={`px-2 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${selected ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-100'}`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
+                {financialAccounts.length === 0 && (
+                  <p className="text-[10px] text-emerald-800">
+                    Ainda não há contas: ao escolher uma opção, a conta é criada automaticamente.
+                  </p>
+                )}
+              </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Conta de {baixaEntry.type === 'RECEITA' ? 'entrada' : 'saída'} (caixa, banco ou PIX) *
+                  Conta de {baixaEntry.type === 'RECEITA' ? 'entrada' : 'saída'} *
                 </label>
                 <select
-                  required
                   value={baixaAccountId}
                   onChange={(e) => setBaixaAccountId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-purple-700"
@@ -9041,14 +9201,7 @@ export default function AdminPage() {
                       setGenDocSaleId(sId);
                       if (sId) {
                         const foundSale = sales.find((s) => s.id === sId);
-                        if (foundSale) {
-                          setGenDocMotoId(foundSale.motorcycle.id);
-                          setGenDocBuyerName(foundSale.customer.name);
-                          setGenDocBuyerDoc(foundSale.customer.document || '');
-                          setGenDocBuyerPhone(foundSale.customer.phone);
-                          setGenDocSalePrice(foundSale.salePrice);
-                          setGenDocEntryAmount(foundSale.entryAmount || 0);
-                        }
+                        if (foundSale) fillGenDocFromSale(foundSale);
                       }
                     }}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-purple-200 text-xs font-medium bg-white"
@@ -9127,15 +9280,37 @@ export default function AdminPage() {
                   </div>
 
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Endereço Residencial</label>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Endereço (rua, número e complemento)</label>
                     <input
                       type="text"
-                      placeholder="Rua, Número, Bairro, Cidade - UF"
+                      autoComplete="off"
+                      placeholder="Rua, número - complemento"
                       value={genDocBuyerAddress}
                       onChange={(e) => setGenDocBuyerAddress(e.target.value)}
                       className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium"
                     />
+                    {(() => {
+                      const sale: any = sales.find((s) => s.id === genDocSaleId);
+                      const c = sale?.customer;
+                      if (!c) return null;
+                      const resto = [c.neighborhood, [c.city, c.state].filter(Boolean).join(' - '), c.postalCode ? `CEP ${c.postalCode}` : ''].filter(Boolean).join(', ');
+                      return (
+                        <span className="block text-[10px] text-slate-500 mt-0.5">
+                          {resto ? `Do cadastro do cliente: ${resto}` : 'Bairro, cidade e CEP: cadastre no cliente (Pessoas) ou informe na venda.'}
+                        </span>
+                      );
+                    })()}
                   </div>
+                  {(() => {
+                    const sale: any = sales.find((s) => s.id === genDocSaleId);
+                    if (!sale || !(Number(sale.tradeInAmount) > 0)) return null;
+                    return (
+                      <div className="sm:col-span-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                        <b>Moto na troca:</b> {sale.tradeInModel || 'modelo não informado'}{sale.tradeInPlate ? ` (${sale.tradeInPlate})` : ' (sem placa)'} — avaliada em R$ {Number(sale.tradeInAmount).toLocaleString('pt-BR')}.
+                        {' '}O proprietário e os débitos (multa, IPVA, quitação) informados na venda entram no contrato automaticamente.
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 

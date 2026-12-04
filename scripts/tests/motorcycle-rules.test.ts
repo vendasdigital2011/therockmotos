@@ -75,3 +75,24 @@ test('perfil com acesso a custo recebe a moto inalterada', () => {
   const moto = { id: 'm1', costs: [{ amount: 1 }], chassis: 'ABC12345', renavam: '1' };
   assert.equal(redactMotoForRole(moto, true), moto);
 });
+
+// Reteste 04/12: chassi e Renavam no cadastro
+import { parseChassis, parseRenavam } from '../../src/lib/motorcycle-rules.ts';
+
+test('chassi válido é normalizado (maiúsculas, sem espaços/pontos)', () => {
+  assert.deepEqual(parseChassis(' 9c2kc2200nr 123456 '), { ok: true, chassis: '9C2KC2200NR123456' });
+  assert.deepEqual(parseChassis(''), { ok: true, chassis: null });
+});
+
+test('chassi com tamanho errado ou com I/O/Q é recusado', () => {
+  assert.equal(parseChassis('9C2KC2200NR12345').ok, false);
+  assert.equal(parseChassis('9C2KC2200NR1234567').ok, false);
+  assert.equal(parseChassis('9C2KC2200NR12345O').ok, false);
+});
+
+test('Renavam com 9 a 11 dígitos; outros tamanhos recusados', () => {
+  assert.deepEqual(parseRenavam('0123.456.789-0'), { ok: true, renavam: '01234567890' });
+  assert.deepEqual(parseRenavam('123456789'), { ok: true, renavam: '123456789' });
+  assert.equal(parseRenavam('12345').ok, false);
+  assert.deepEqual(parseRenavam(null), { ok: true, renavam: null });
+});
